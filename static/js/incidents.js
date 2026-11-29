@@ -100,6 +100,12 @@ function renderTable(rows) {
           <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
         </td>
         <td><span class="status-chip ${statusCls}">${STATUS_LABEL[c.status] || c.status}</span></td>
+        <td style="white-space:nowrap" onclick="event.stopPropagation()">
+          <button class="btn btn-ghost btn-sm" title="Delete case"
+                  onclick="deleteCase(${c.id}, '${escapeJs(c.caseRef)}')">
+            <i data-lucide="trash-2" class="ui-icon" style="color:var(--c-critical)"></i>
+          </button>
+        </td>
       </tr>`;
   }).join('');
   refreshIcons(tbody);
@@ -266,7 +272,35 @@ async function createIncident() {
     alert('Could not create case: ' + err.message);
   }
 }
+async function deleteCase(id, caseRef) {
+  const reason = prompt(
+    `Delete ${caseRef}?\n\n` +
+    `This permanently removes the case, its timeline events, ` +
+    `its evidence (including any uploaded files), and any reports ` +
+    `generated from it.\n\n` +
+    `Type the case reference (${caseRef}) to confirm:`
+  );
+  if (reason === null) return;             // cancelled
+  if (reason.trim() !== caseRef) {
+    alert('Confirmation did not match — nothing was deleted.');
+    return;
+  }
 
+  try {
+    const r = await fetch(`/api/v1/incidents/${id}`, { method: 'DELETE' });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') {
+      throw new Error(body.error || `HTTP ${r.status}`);
+    }
+    loadCases();
+  } catch (err) {
+    alert('Could not delete case: ' + err.message);
+  }
+}
+
+function escapeJs(s) {
+  return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
 // ── Helpers ───────────────────────────────────────────
 function escapeHtml(s) {
   return String(s ?? '')

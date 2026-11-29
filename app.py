@@ -42,6 +42,6 @@ def create_app() -> Flask:
 
 app = create_app()
 
-
+app.config['MAX_CONTENT_LENGTH'] = 30 * 1024 * 1024
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5001, debug=True)

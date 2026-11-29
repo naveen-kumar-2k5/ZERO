@@ -1,6 +1,6 @@
 
 let CASE = null;
-let CUR_PLATFORM = 'linux';
+let CUR_PLATFORM_LOCKED_AGENT = null;
 const OPEN_STEPS = new Set();      // indices whose .step-body is expanded
 const RUN_STATES = {};             // per-step run/preview state, keyed by step index
 let AGENT_ONLINE = null;           // last known connectivity from /status
@@ -28,6 +28,12 @@ async function loadCase() {
     const body = await r.json();
     if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
     CASE = body.data;
+    if (CASE.agentOs === 'windows' || CASE.agentOs === 'linux') {
+      if (CUR_PLATFORM_LOCKED_AGENT !== CASE.agent) {
+        CUR_PLATFORM = CASE.agentOs;
+        CUR_PLATFORM_LOCKED_AGENT = CASE.agent;
+      }
+    }
     render();
 
     // Prefetch previews for the active step and any open step so the pane
@@ -147,16 +153,27 @@ function render() {
         </div>
         <div class="step-body" style="display:${isOpen ? 'block' : 'none'}">
           <p class="step-plain">${escapeHtml(s.plain)}</p>
-          <div class="plat-toggle">
-            <button class="plat-btn ${CUR_PLATFORM === 'linux' ? 'active' : ''}"
-                    onclick="event.stopPropagation(); setPlatform('linux', ${i})">
-              <i data-lucide="terminal" class="ui-icon"></i> Linux
-            </button>
-            <button class="plat-btn ${CUR_PLATFORM === 'windows' ? 'active' : ''}"
-                    onclick="event.stopPropagation(); setPlatform('windows', ${i})">
-              <i data-lucide="app-window" class="ui-icon"></i> Windows
-            </button>
-          </div>
+          ${CASE.agentOs
+    ? `<div class="plat-toggle">
+       <span class="plat-btn active" style="cursor:default">
+         ${CASE.agentOs === 'windows'
+           ? '<i data-lucide="app-window" class="ui-icon"></i> Windows'
+           : '<i data-lucide="terminal" class="ui-icon"></i> Linux'}
+       </span>
+       <span style="font-size:11.5px;color:var(--text-3);margin-left:6px">
+         auto · from ${escapeHtml(CASE.agent || 'agent')}'s OS
+       </span>
+     </div>`
+  : `<div class="plat-toggle">
+       <button class="plat-btn ${CUR_PLATFORM === 'linux' ? 'active' : ''}"
+               onclick="event.stopPropagation(); setPlatform('linux', ${i})">
+         <i data-lucide="terminal" class="ui-icon"></i> Linux
+       </button>
+       <button class="plat-btn ${CUR_PLATFORM === 'windows' ? 'active' : ''}"
+               onclick="event.stopPropagation(); setPlatform('windows', ${i})">
+         <i data-lucide="app-window" class="ui-icon"></i> Windows
+       </button>
+     </div>`}
           ${renderTerminalSection(i, s)}
         </div>
       </div>`;
@@ -340,8 +357,14 @@ function renderTerminalSection(i, step) {
     }
     if (!bodyText && state.error) bodyText = state.error;
     if (!bodyText) bodyText = '(failed with no output)';
+  } else if (state.result && state.result.stdout) {
+    bodyEmpty = '';
+    bodyText  = state.result.stdout;
+    if (state.result.stderr) {
+      bodyText += '\n\nSTDERR:\n' + state.result.stderr;
+    }
   } else {
-    bodyText = cmd || '';
+    bodyText = '';   // ← don't show the command; it's already in the header
   }
   // Footer status
   let footLine = '';
@@ -697,40 +720,63 @@ async function seedAgentOnline(i) {
 }
 
 async function runStep(i, isUndo) {
+  if (isUndo) {
+    alert('Undo is not available in this version. Revert manually on the endpoint.');
+    return;
+  }
   const state = RUN_STATES[i] || {};
   if (state.status === 'running') return;
+
   const step = CASE.playbook.steps[i];
-  const cmd = CUR_PLATFORM === 'linux' ? step.linux : step.windows;
+  const cmd  = CUR_PLATFORM === 'linux' ? step.linux : step.windows;
   if (!cmd || !cmd.trim()) {
     alert(`No ${CUR_PLATFORM} command for this step.`);
     return;
   }
 
-  const confirmMsg =
-    `Run ${CUR_PLATFORM} command on ${CASE.agent || 'agent'}?\n\n` +
-    `${cmd}\n\n` +
-    `The click is the approval. Continue?`;
-  if (!confirm(confirmMsg)) return;
-  RUN_STATES[i] = { ...state, status: 'running', runId: null, result: null, error: null };
+  const preview = (RUN_STATES[i] && RUN_STATES[i].resolvedCommand) || cmd;
+  if (!confirm(
+    `Run on ${CASE.agent || 'agent'}?\n\n` +
+    `Platform: ${CUR_PLATFORM}\n\n` +
+    `${preview}\n\n` +
+    `The click is the approval.`
+  )) return;
+
+  RUN_STATES[i] = { ...(RUN_STATES[i] || {}), status: 'running', result: null, error: null };
   rerenderStepBody(i);
 
   try {
     const r = await fetch(`/api/v1/incidents/${CASE_ID}/steps/${i}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approve: true, undo: !!isUndo }),
+      body: JSON.stringify({ platform: CUR_PLATFORM }),
     });
     const body = await r.json();
-    if (r.status === 503) {
-      RUN_STATES[i] = { ...RUN_STATES[i], status: 'failed', error: body.error || 'agent offline' };
+
+    if (!r.ok || body.status !== 'success') {
+      RUN_STATES[i] = {
+        ...RUN_STATES[i],
+        status: 'failed',
+        error: body.error || `HTTP ${r.status}`,
+      };
       rerenderStepBody(i);
       return;
     }
-    if (!r.ok || body.status !== 'success') {
-      throw new Error(body.error || 'Failed to start');
-    }
-    RUN_STATES[i].runId = body.data.runId;
-    pollRun(i);
+
+    // Synchronous response — output is here right now
+    RUN_STATES[i] = {
+      ...RUN_STATES[i],
+      status: body.data.ok ? 'done' : 'failed',
+      result: {
+        stdout: body.data.stdout,
+        stderr: body.data.stderr,
+        returncode: body.data.returncode,
+        command: body.data.command,
+      },
+      error: body.data.ok ? null : (body.data.stderr || 'Command failed'),
+    };
+    rerenderStepBody(i);
+    setTimeout(loadCase, 800);  // refresh timeline + evidence
   } catch (err) {
     RUN_STATES[i] = { ...RUN_STATES[i], status: 'failed', error: err.message };
     rerenderStepBody(i);
@@ -780,11 +826,10 @@ function pollRun(i) {
   }, 1500);
 }
 
-// ── evidence modal ───────────────────────────────────
 function openEvidenceModal() {
-  document.getElementById('ev-filename').value = '';
-  document.getElementById('ev-notes').value = '';
-  document.getElementById('ev-kind').value = 'Other';
+  document.getElementById('ev-file').value   = '';
+  document.getElementById('ev-notes').value  = '';
+  document.getElementById('ev-kind').value   = 'Other';
   document.getElementById('evidence-modal').style.display = 'flex';
   refreshIcons(document.getElementById('evidence-modal'));
 }
@@ -794,23 +839,41 @@ function closeEvidenceModal() {
 }
 
 async function attachEvidence() {
-  const filename = document.getElementById('ev-filename').value.trim();
-  if (!filename) { alert('Filename is required.'); return; }
+  const fileEl = document.getElementById('ev-file');
+  if (!fileEl.files || !fileEl.files.length) {
+    alert('Pick a file first.');
+    return;
+  }
+  const file  = fileEl.files[0];
   const kind  = document.getElementById('ev-kind').value;
   const notes = document.getElementById('ev-notes').value.trim();
+
+  if (file.size > 25 * 1024 * 1024) {
+    alert('File is larger than 25 MB.');
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('kind', kind);
+  fd.append('notes', notes);
+
   try {
-    const r = await fetch(`/api/v1/incidents/${CASE_ID}/evidence`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, kind, notes }),
+    const r = await fetch(`/api/v1/incidents/${CASE_ID}/evidence/upload`, {
+      method:  'POST',
+      body:    fd,
+      // NOTE: do not set Content-Type — the browser adds the multipart boundary
     });
     const body = await r.json();
-    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
+    if (!r.ok || body.status !== 'success') {
+      throw new Error(body.error || `HTTP ${r.status}`);
+    }
     closeEvidenceModal();
     await loadCase();
-  } catch (err) { alert('Could not attach evidence: ' + err.message); }
+  } catch (err) {
+    alert('Could not upload evidence: ' + err.message);
+  }
 }
-
 // ── escape ───────────────────────────────────────────
 function escapeHtml(s) {
   return String(s ?? '')

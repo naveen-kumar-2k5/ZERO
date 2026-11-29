@@ -2,7 +2,7 @@
 from datetime import timezone, timedelta
 
 from flask import Blueprint, jsonify, request, session
-
+import base64
 from ..db import get_conn
 from ..helpers import (
     login_required, audit, case_event, row_to_case, next_case_ref,
@@ -111,17 +111,22 @@ def api_incident_get(case_id):
             } for r in cur.fetchall()]
 
             cur.execute(
-                "SELECT id, filename, kind, notes, uploaded_by, created_at "
+                "SELECT id, filename, kind, notes, uploaded_by, created_at, "
+                "       content_type, file_size, "
+                "       (file_blob IS NOT NULL) AS has_file "
                 "FROM case_evidence WHERE case_id = %s ORDER BY created_at DESC",
                 (case_id,),
             )
             evidence = [{
-                "id":         r["id"],
-                "filename":   r["filename"],
-                "kind":       r["kind"],
-                "notes":      r["notes"],
-                "uploadedBy": r["uploaded_by"],
-                "createdAt":  r["created_at"].isoformat(),
+                "id":          r["id"],
+                "filename":    r["filename"],
+                "kind":        r["kind"],
+                "notes":       r["notes"],
+                "uploadedBy":  r["uploaded_by"],
+                "createdAt":   r["created_at"].isoformat(),
+                "contentType": r["content_type"],
+                "fileSize":    r["file_size"],
+                "hasFile":     bool(r["has_file"]),
             } for r in cur.fetchall()]
 
             agent_os = lookup_agent_os(cur, row["agent_name"])
@@ -320,7 +325,49 @@ def api_incident_update(case_id):
     data = row_to_case(row)
     data["agentOs"] = agent_os
     return jsonify({"status": "success", "data": data})
+    
+@bp.route("/api/v1/incidents/<int:case_id>", methods=["DELETE"])
+@login_required
+def api_incident_delete(case_id):
+    """
+    Delete a case and everything attached to it.
+    Cascade handles case_events, case_evidence, and reports via the
+    ON DELETE CASCADE foreign keys in init.sql.
 
+    Admin-only, because deleting a case destroys its audit trail
+    (case_events) and any reports generated from it.
+    """
+    if session.get("role") != "admin":
+        return jsonify({"status": "error",
+                        "error": "only an admin can delete a case"}), 403
+
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT case_ref, title, status FROM cases WHERE id = %s",
+                        (case_id,))
+            row = cur.fetchone()
+            if not row:
+                return jsonify({"status": "error", "error": "case not found"}), 404
+
+            case_ref = row["case_ref"]
+            title    = row["title"]
+            status   = row["status"]
+
+            # Record the deletion in audit_log BEFORE the row disappears.
+            # case_events will cascade away, so this is the only durable
+            # record that the case ever existed.
+            audit(cur,
+                  "Case deleted",
+                  case_ref,
+                  f"{title} (was: {status})",
+                  actor=session.get("display_name") or "Admin")
+
+            cur.execute("DELETE FROM cases WHERE id = %s", (case_id,))
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    return jsonify({"status": "success",
+                    "data": {"deleted": case_ref}})
 
 @bp.route("/api/v1/incidents/from-alert/<int:alert_id>", methods=["POST"])
 @login_required
@@ -645,3 +692,98 @@ def api_case_evidence_add(case_id):
         "uploadedBy": ev["uploaded_by"],
         "createdAt":  ev["created_at"].isoformat(),
     }}), 201
+
+@bp.route("/api/v1/incidents/<int:case_id>/evidence/upload", methods=["POST"])
+@login_required
+def api_case_evidence_upload(case_id):
+    """
+    Accept a real file (multipart/form-data) and store it in case_evidence.
+    Fields: file (the file), kind (label), notes (optional).
+    Size cap: 25 MB.
+    """
+    if "file" not in request.files:
+        return jsonify({"status": "error", "error": "no file uploaded"}), 400
+
+    f = request.files["file"]
+    if not f.filename:
+        return jsonify({"status": "error", "error": "empty filename"}), 400
+
+    blob = f.read()
+    if len(blob) > 25 * 1024 * 1024:
+        return jsonify({"status": "error", "error": "file too large (max 25 MB)"}), 413
+
+    kind  = (request.form.get("kind")  or "Other").strip()
+    notes = (request.form.get("notes") or "").strip() or None
+    actor = session.get("display_name") or session.get("username") or "IT Team"
+
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT case_ref FROM cases WHERE id = %s", (case_id,))
+            row = cur.fetchone()
+            if not row:
+                return jsonify({"status": "error", "error": "case not found"}), 404
+
+            cur.execute(
+                "INSERT INTO case_evidence "
+                "(case_id, filename, kind, notes, uploaded_by, content_type, file_size, file_blob) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, created_at",
+                (case_id, f.filename, kind, notes, actor,
+                 f.mimetype or "application/octet-stream",
+                 len(blob), blob),
+            )
+            ev = cur.fetchone()
+
+            case_event(cur, case_id, "evidence",
+                       f"Evidence attached — {f.filename} ({len(blob)} bytes)",
+                       actor=actor)
+            audit(cur, "Evidence attached", row["case_ref"],
+                  f"{f.filename} · {kind} · {len(blob)} bytes", actor=actor)
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    return jsonify({"status": "success", "data": {
+        "id":          ev["id"],
+        "filename":    f.filename,
+        "kind":        kind,
+        "notes":       notes,
+        "uploadedBy":  actor,
+        "contentType": f.mimetype,
+        "fileSize":    len(blob),
+        "createdAt":   ev["created_at"].isoformat(),
+    }}), 201
+
+
+@bp.route("/api/v1/incidents/<int:case_id>/evidence/<int:evidence_id>/download",
+           methods=["GET"])
+@login_required
+def api_case_evidence_download(case_id, evidence_id):
+    """Stream a stored evidence file back. Returns 404 if it's a filename-only entry."""
+    from flask import Response
+
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT filename, content_type, file_blob "
+                "FROM case_evidence WHERE id = %s AND case_id = %s",
+                (evidence_id, case_id),
+            )
+            row = cur.fetchone()
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    if not row:
+        return jsonify({"status": "error", "error": "evidence not found"}), 404
+    if row["file_blob"] is None:
+        return jsonify({
+            "status": "error",
+            "error":  "this evidence entry has no file attached (filename-only)",
+        }), 404
+
+    return Response(
+        bytes(row["file_blob"]),
+        mimetype=row["content_type"] or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{row["filename"]}"',
+            "Content-Length":      str(len(row["file_blob"])),
+        },
+    )
