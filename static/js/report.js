@@ -146,22 +146,35 @@ function renderPreview() {
 
   // Timeline → action rows
   const actHtml = PREVIEW.events
-    .filter(e => ['opened','step_done','status_change','evidence','report'].includes(e.kind))
+    .filter(e => ['opened','step_done','status_change','evidence','report','step_run','step_run_failed']
+      .includes(e.kind))
     .map(e => {
       const t = (e.createdAtIst || '').split(', ')[1] || '';
-      return `<div class="rpt-action">
+      const isFail = e.kind === 'step_run_failed';
+      const style = isFail ? 'style="color:var(--c-critical)"' : '';
+      return `<div class="rpt-action" ${style}>
         <span class="rpt-action-time">${escapeHtml(t.split(' IST')[0] || '—')}</span>
         <span class="rpt-action-text">${escapeHtml(e.message)}</span>
       </div>`;
     }).join('');
 
   // Evidence list
-  const evHtml = PREVIEW.evidence.length
-    ? PREVIEW.evidence.map(e =>
-        `<div class="rpt-action">
-           <span class="rpt-action-time">${escapeHtml((e.kind || '').slice(0, 8))}</span>
-           <span class="rpt-action-text"><strong>${escapeHtml(e.filename)}</strong>${e.notes ? ' — ' + escapeHtml(e.notes) : ''}</span>
-         </div>`).join('')
+    const evHtml = PREVIEW.evidence.length
+    ? PREVIEW.evidence.map(e => {
+        const notes = e.notes
+          ? `<div style="font-family:var(--font-code);font-size:11.5px;
+                         color:var(--text-3);white-space:pre-wrap;
+                         max-height:160px;overflow-y:auto;
+                         margin-top:4px">${escapeHtml(e.notes)}</div>`
+          : '';
+        return `<div class="rpt-action" style="flex-direction:column;align-items:flex-start">
+          <div style="display:flex;gap:6px;align-items:center">
+            <span class="rpt-action-time">${escapeHtml((e.kind || '').slice(0, 12))}</span>
+            <strong>${escapeHtml(e.filename)}</strong>
+          </div>
+          ${notes}
+        </div>`;
+      }).join('')
     : '<div style="font-size:13px;color:var(--text-3)">No evidence attached.</div>';
 
   _certEmail = PREVIEW.certEmail || '';
@@ -169,7 +182,7 @@ function renderPreview() {
   document.getElementById('rpt-preview').innerHTML = `
     <div class="rpt-prev-hd">
       <h2><i data-lucide="clipboard-list" class="ui-icon"></i> INCIDENT REPORT</h2>
-      <p>Kumaraguru College of Technology, Coimbatore</p>
+      <p>${escapeHtml(PREVIEW.organisation.name)}, ${escapeHtml(PREVIEW.organisation.city)}</p>
       <div class="rpt-badge">
         <i data-lucide="circle-check" class="ui-icon"></i> Regulatory reporting record
       </div>
@@ -180,8 +193,8 @@ function renderPreview() {
         <div class="rpt-field-grid">
           <div><div class="rpt-field-lbl">Report ID</div><div class="rpt-field-val">${escapeHtml(reportRef)}</div></div>
           <div><div class="rpt-field-lbl">Incident ID</div><div class="rpt-field-val">${escapeHtml(c.caseRef)}</div></div>
-          <div><div class="rpt-field-lbl">Organisation</div><div class="rpt-field-val">Kumaraguru College of Technology</div></div>
-          <div><div class="rpt-field-lbl">Data Officer</div><div class="rpt-field-val">KCT IT Department</div></div>
+          <div><div class="rpt-field-lbl">Organisation</div><div class="rpt-field-val">${escapeHtml(PREVIEW.organisation.name)}</div></div>
+          <div><div class="rpt-field-lbl">Data Officer</div><div class="rpt-field-val">${escapeHtml(PREVIEW.organisation.dpoName)}</div></div>
           <div><div class="rpt-field-lbl">Report Generated</div><div class="rpt-field-val">${escapeHtml(genTime)} IST</div></div>
           <div><div class="rpt-field-lbl">Platform</div><div class="rpt-field-val">ZeroRespond v1.0 — Team Zero, KCT</div></div>
         </div>

@@ -265,10 +265,10 @@ function render() {
       <!-- Edit form (hidden until Edit clicked) -->
       <div id="case-details-edit" style="display:none">
         <div class="form-group" style="margin-bottom:10px">
-          <label class="form-label" style="font-size:11.5px">Affected agent</label>
-          <select class="form-select" id="edit-agent">
-            <option value="">(none)</option>
-          </select>
+          <label class="form-label" style="font-size:11.5px">Target user</label>
+          <input class="form-input" id="edit-target-user"
+                 placeholder="e.g. administrator"
+                 value="${escapeHtml(c.targetUser || '')}">
         </div>
         <div class="form-group" style="margin-bottom:10px">
           <label class="form-label" style="font-size:11.5px">Source IP</label>
@@ -281,6 +281,18 @@ function render() {
           <input class="form-input" id="edit-target-user"
                  placeholder="e.g. administrator"
                  value="${escapeHtml(c.targetUser || '')}">
+        </div>
+        <div class="form-group" style="margin-bottom:10px">
+          <label class="form-label" style="font-size:11.5px">Data categories</label>
+          <input class="form-input" id="edit-data-categories"
+                 placeholder="e.g. Student PII, credentials, financial records"
+                 value="${escapeHtml(c.dataCategories || '')}">
+        </div>
+        <div class="form-group" style="margin-bottom:10px">
+          <label class="form-label" style="font-size:11.5px">Persons affected</label>
+          <input class="form-input" id="edit-persons" type="number" min="0"
+                 placeholder="e.g. 5"
+                 value="${c.personsAffected || 0}">
         </div>
         <div style="display:flex;gap:8px;margin-top:12px">
           <button class="btn btn-primary btn-sm" onclick="saveCaseDetails()">
@@ -644,11 +656,18 @@ async function toggleEditDetails() {
 }
 
 async function saveCaseDetails() {
-  const agent      = document.getElementById('edit-agent').value.trim();
-  const sourceIp   = document.getElementById('edit-source-ip').value.trim();
-  const targetUser = document.getElementById('edit-target-user').value.trim();
+  const agentEl          = document.getElementById('edit-agent');
+  const sourceIpEl       = document.getElementById('edit-source-ip');
+  const targetUserEl     = document.getElementById('edit-target-user');
+  const dataCategoriesEl = document.getElementById('edit-data-categories');
+  const personsEl        = document.getElementById('edit-persons');
 
-  // Minimal client-side validation — the backend does the real checks.
+  const agent            = agentEl ? agentEl.value.trim() : (CASE.agent || '');
+  const sourceIp         = sourceIpEl ? sourceIpEl.value.trim() : '';
+  const targetUser       = targetUserEl ? targetUserEl.value.trim() : '';
+  const dataCategories   = dataCategoriesEl ? dataCategoriesEl.value.trim() : '';
+  const personsAffected  = personsEl ? parseInt(personsEl.value || '0', 10) : 0;
+
   if (sourceIp && !/^(\d{1,3}\.){3}\d{1,3}$/.test(sourceIp) && sourceIp.indexOf(':') === -1) {
     alert('Source IP does not look like a valid IPv4 or IPv6 address.');
     return;
@@ -657,16 +676,19 @@ async function saveCaseDetails() {
     alert('Target user must be 1–64 chars, alphanumeric + . _ -');
     return;
   }
-
-  const patch = {};
-  if ((CASE.agent || '') !== agent)            patch.agent      = agent;
-  if ((CASE.sourceIp || '') !== sourceIp)      patch.sourceIp   = sourceIp;
-  if ((CASE.targetUser || '') !== targetUser)  patch.targetUser = targetUser;
-
-  if (!Object.keys(patch).length) {
-    toggleEditDetails();   // nothing changed, just close
+  if (isNaN(personsAffected) || personsAffected < 0) {
+    alert('Persons affected must be a non-negative number.');
     return;
   }
+
+  const patch = {};
+  if ((CASE.agent          || '') !== agent)          patch.agent          = agent;
+  if ((CASE.sourceIp       || '') !== sourceIp)       patch.sourceIp       = sourceIp;
+  if ((CASE.targetUser     || '') !== targetUser)     patch.targetUser     = targetUser;
+  if ((CASE.dataCategories || '') !== dataCategories) patch.dataCategories = dataCategories;
+  if ((CASE.personsAffected || 0) !== personsAffected) patch.personsAffected = personsAffected;
+
+  if (!Object.keys(patch).length) { toggleEditDetails(); return; }
 
   try {
     const r = await fetch(`/api/v1/incidents/${CASE_ID}`, {
@@ -676,14 +698,6 @@ async function saveCaseDetails() {
     });
     const body = await r.json();
     if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
-
-    // Clear preview cache for any step with an unresolved guard, so the
-    // Run button enables immediately on the next render.
-    Object.keys(RUN_STATES).forEach(i => {
-      if (RUN_STATES[i] && RUN_STATES[i].guardOk === false) {
-        delete RUN_STATES[i];
-      }
-    });
     EDIT_AGENTS_LOADED = false;
     await loadCase();
   } catch (err) {

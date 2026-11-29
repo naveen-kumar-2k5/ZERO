@@ -269,6 +269,19 @@ def api_incident_update(case_id):
     if "agent" in body:
         updates.append("agent_name = %s")
         params.append((body["agent"] or "").strip() or None)
+    if "dataCategories" in body:
+        updates.append("data_categories = %s")
+        params.append((body["dataCategories"] or "").strip() or None)
+
+    if "personsAffected" in body:
+        try:
+            n = int(body["personsAffected"] or 0)
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "error": "personsAffected must be an integer"}), 400
+        if n < 0:
+            return jsonify({"status": "error", "error": "personsAffected cannot be negative"}), 400
+        updates.append("persons_affected = %s")
+        params.append(n)
 
     if not updates:
         return jsonify({"status": "error", "error": "no valid fields to update"}), 400
@@ -317,6 +330,13 @@ def api_incident_update(case_id):
             if "agent" in body:
                 case_event(cur, case_id, "case_edit",
                            f"Agent set to {row['agent_name'] or '(cleared)'}")
+            if "dataCategories" in body:
+                case_event(cur, case_id, "case_edit",
+                           f"Data categories set to {row['data_categories'] or '(cleared)'}")
+
+            if "personsAffected" in body:
+                case_event(cur, case_id, "case_edit",
+                           f"Persons affected set to {row['persons_affected'] or 0}")
 
             agent_os = lookup_agent_os(cur, row["agent_name"])
     except Exception as e:

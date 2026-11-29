@@ -33,18 +33,41 @@ def _get_settings(cur):
 
 
 def _compose_cert_email(case, events, settings):
-    when    = case.get("openedAtIst") or "—"
-    caseRef = case.get("caseRef")     or "—"
-    agent   = case.get("agent")       or "—"
-    threat  = case.get("threatType")  or "—"
-    persons = case.get("personsAffected") or 0
-    cats    = case.get("dataCategories") or "To be determined"
+    when     = case.get("openedAtIst") or "—"
+    caseRef  = case.get("caseRef")     or "—"
+    agent    = case.get("agent")       or "—"
+    threat   = case.get("threatType")  or "—"
+    persons  = case.get("personsAffected") or 0
+    cats     = case.get("dataCategories") or "Not yet classified"
+    severity = (case.get("severity") or "medium").capitalize()
+    source   = case.get("sourceIp")   or "unknown external address"
+    target   = case.get("targetUser") or "—"
 
     org_name  = settings.get("orgName")  or "Kumaraguru College of Technology"
     org_city  = settings.get("city")     or "Coimbatore"
     org_state = settings.get("state")    or "Tamil Nadu"
     dpo_name  = settings.get("dpoName")  or "Data Protection Officer"
     dpo_email = settings.get("dpoEmail") or ""
+
+    # Only count successful step_run executions. Failed attempts belong in the
+    # incident report (for transparency) but NOT in the CERT-In "actions taken"
+    # list, which is a statement of what we actually did.
+    successful_runs = []
+    for e in events:
+        if e["kind"] != "step_run":
+            continue
+        msg = e.get("message") or ""
+        # _case_event writes: "Step N executed on <agent> (ok|failed)"
+        if msg.endswith("(ok)"):
+            successful_runs.append((e["createdAtIst"], msg))
+
+    # Pair successful executions with the manual step completions.
+    manual_completions = [
+        (e["createdAtIst"], e["message"])
+        for e in events if e["kind"] == "step_done"
+    ]
+
+    actions = sorted(successful_runs + manual_completions, key=lambda x: x[0])
 
     lines = [
         "To: incident@cert-in.org.in",
@@ -57,19 +80,20 @@ def _compose_cert_email(case, events, settings):
         "",
         f"Organisation: {org_name}, {org_city}, {org_state}",
         f"Case Reference: {caseRef}",
+        f"Severity: {severity}",
         f"Incident Type: {threat}",
         f"Affected System: {agent}",
+        f"Source of Attack: {source}",
+        f"Targeted Account: {target}",
         f"Data Categories Affected: {cats}",
         f"Approximate Persons Affected: {persons}",
         f"Date & Time of Discovery: {when}",
         "",
         "Response Actions Taken:",
     ]
-
-    steps = [e["message"] for e in events if e["kind"] in ("step_done", "step_run")]
-    if steps:
-        for i, s in enumerate(steps, 1):
-            lines.append(f"  {i}. {s}")
+    if actions:
+        for i, (_ts, msg) in enumerate(actions, 1):
+            lines.append(f"  {i}. {msg}")
     else:
         lines.append("  (see attached incident report)")
 
@@ -84,7 +108,6 @@ def _compose_cert_email(case, events, settings):
     lines.append(f"{org_name}, {org_city}")
 
     return "\n".join(lines)
-
 
 def _build_report_payload(case_id, cur):
     cur.execute("SELECT * FROM cases WHERE id = %s", (case_id,))
