@@ -196,7 +196,7 @@ function renderPreview() {
           <div><div class="rpt-field-lbl">Organisation</div><div class="rpt-field-val">${escapeHtml(PREVIEW.organisation.name)}</div></div>
           <div><div class="rpt-field-lbl">Data Officer</div><div class="rpt-field-val">${escapeHtml(PREVIEW.organisation.dpoName)}</div></div>
           <div><div class="rpt-field-lbl">Report Generated</div><div class="rpt-field-val">${escapeHtml(genTime)} IST</div></div>
-          <div><div class="rpt-field-lbl">Platform</div><div class="rpt-field-val">ZeroRespond v1.0 — Team Zero, KCT</div></div>
+          <div><div class="rpt-field-lbl">Platform</div><div class="rpt-field-val">ZeroRespond v1.0 — Team Zero</div></div>
         </div>
       </div>
       <div class="rpt-section">
@@ -231,10 +231,6 @@ function renderPreview() {
             <div class="cert-body">${escapeHtml(_certEmail.split('\n\n').slice(1).join('\n\n'))}</div>
           </div>
         </div>
-      </div>
-      <div style="padding-top:16px;border-top:1px solid var(--border);text-align:center;font-size:12px;color:var(--text-3)">
-        ZeroRespond v1.0 &nbsp;·&nbsp; Team Zero &nbsp;·&nbsp; Kumaraguru College of Technology &nbsp;·&nbsp; Detect · Respond · Report · Repeat
-      </div>
     </div>`;
 
   document.getElementById('rpt-preview-wrap').style.display = 'block';
