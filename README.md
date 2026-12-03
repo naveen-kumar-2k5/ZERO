@@ -1,299 +1,495 @@
-<div align="center">
+# ZERO — Security Operations & Incident Response Platform
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f2027,50:203a43,100:2c5364&height=220&section=header&text=ZERO&fontSize=90&fontColor=ffffff&animation=fadeIn&fontAlignY=38&desc=Detect%20%7C%20Triage%20%7C%20Respond&descSize=22&descAlignY=60" alt="ZERO banner" width="100%"/>
-
-### A lightweight SOC dashboard and incident-response platform for Wazuh
-
-<p>
-  <img src="https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python"/>
-  <img src="https://img.shields.io/badge/Flask-Backend-000000?style=for-the-badge&logo=flask&logoColor=white" alt="Flask"/>
-  <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL"/>
-  <img src="https://img.shields.io/badge/Wazuh-SIEM-005571?style=for-the-badge" alt="Wazuh"/>
-  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker"/>
+<p align="center">
+  <strong>A Wazuh-integrated SOC monitoring and incident response platform.</strong>
 </p>
 
-<p>
-  <img src="https://img.shields.io/github/stars/naveen-kumar-2k5/ZERO?style=flat-square&color=yellow" alt="Stars"/>
-  <img src="https://img.shields.io/github/forks/naveen-kumar-2k5/ZERO?style=flat-square&color=blue" alt="Forks"/>
-  <img src="https://img.shields.io/github/last-commit/naveen-kumar-2k5/ZERO?style=flat-square&color=green" alt="Last commit"/>
-  <img src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square" alt="PRs welcome"/>
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10%2B-blue?logo=python" />
+  <img src="https://img.shields.io/badge/Flask-Web%20Framework-black?logo=flask" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql" />
+  <img src="https://img.shields.io/badge/Docker-Containerized-2496ED?logo=docker" />
+  <img src="https://img.shields.io/badge/Security-Wazuh-005571?logo=security" />
 </p>
-
-[Features](#features) |
-[Architecture](#architecture) |
-[Quick Start](#quick-start) |
-[Configuration](#configuration) |
-[API](#api-overview) |
-[Contributing](#contributing)
-
-</div>
 
 ---
 
-## About
+## Overview
 
-**ZERO** ingests security alerts from [Wazuh](https://wazuh.com/) through a webhook, stores them in PostgreSQL, and serves them in a clean web UI with live alert feeds, platform health, monitored endpoints, and an incident case manager driven by response playbooks.
+**ZERO** is a centralized Security Operations Center (SOC) monitoring and incident response platform designed to integrate with Wazuh.
 
-> From raw alert to resolved case, all in one place.
+It collects security alerts from Wazuh, processes and classifies security events, stores alert information in PostgreSQL, and presents actionable security intelligence through a centralized web dashboard.
 
----
+ZERO brings security monitoring, endpoint visibility, threat classification, platform health monitoring, and incident case management together in one interface.
 
-## Features
+The platform aims to simplify the security analyst's workflow by providing visibility into detected threats and structured incident response workflows.
+
+> From raw security alerts to structured incident response — one centralized platform.
+
+## Key Features
 
 | Feature | Description |
-|:---|:---|
-| **Webhook Receiver** | Accepts Wazuh alerts and normalises source IP, target user, MITRE technique/tactic and threat type |
-| **Alert Poller** | Continuously syncs parsed alerts from the webhook into PostgreSQL |
-| **SOC Dashboard** | Severity breakdown, daily trend, top agents, top source IPs, category split, recent alerts |
-| **Alert Feed** | Filter by severity, category, free-text search and time range |
-| **Threat Classification** | Maps alerts into Brute Force, Privilege Escalation, File Integrity and Ransomware using threat type, rule IDs and MITRE ATT&CK families |
-| **Monitored Systems** | Live Wazuh agent inventory: status, OS, department, alerts today, last keep-alive |
-| **Platform Health** | Checks for Webhook API, UI, PostgreSQL and alert-sync freshness |
-| **Incident Cases** | Case lifecycle tracking with step-by-step response playbooks |
-| **Auth and RBAC** | Session login, admin-only routes, password reset and audit log |
-| **Dockerised** | Entire stack up with one command |
-
----
+|---|---|
+| SOC Dashboard | Centralized security overview with alert statistics and visual analytics. |
+| Wazuh Integration | Receives security events through webhook integration and communicates with the Wazuh API. |
+| Alert Management | Search, filter, and investigate security alerts. |
+| Threat Classification | Categorizes alerts into Brute Force, Privilege Escalation, File Integrity, and Ransomware. |
+| Severity Analysis | Classifies alerts based on Wazuh rule levels. |
+| Endpoint Monitoring | Displays monitored Wazuh agents and their status. |
+| Incident Management | Tracks security incidents through structured case lifecycles. |
+| Response Playbooks | Provides step-by-step incident investigation and response workflows. |
+| Platform Health | Monitors application services, database connectivity, and alert synchronization. |
+| Authentication | Session-based authentication and role-based access control. |
+| Audit Logging | Records important user and administrative activities. |
+| Docker Deployment | Runs the application as multiple containerized services. |
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    W["Wazuh Manager"]
-    H["webhook.py (port 5000)"]
-    P["main.py (Poller)"]
-    D[("PostgreSQL 16")]
-    A["app.py (Flask UI, port 5001)"]
+ZERO uses a multi-service architecture consisting of a Flask application, webhook receiver, alert synchronization process, and PostgreSQL database.
 
-    W -->|"POST /webhook"| H
-    P -->|"GET /api/v1/alerts"| H
-    P -->|"INSERT"| D
-    A <-->|"SQL"| D
-    W -->|"REST API: agents and alerts"| A
+```mermaid
+flowchart TB
+    W["Wazuh Manager"]
+    I["Wazuh Indexer"]
+    
+    subgraph ZERO["ZERO Platform"]
+        WH["Webhook Receiver<br/>Port 5000"]
+        P["Alert Poller"]
+        DB[("PostgreSQL 16")]
+        UI["Flask Application<br/>Port 5001"]
+    end
+
+    W -->|"Security Alerts"| WH
+    WH -->|"Parsed Alerts"| P
+    P -->|"Store Alerts"| DB
+    DB <-->|"Database Queries"| UI
+    UI <-->|"Agent and Alert API"| W
+    UI <-->|"Vulnerability Findings"| I
+    UI --> DASH["SOC Dashboard"]
 ```
 
-| Service | Entry point | Port | Purpose |
-|:---|:---|:---:|:---|
-| `db` | PostgreSQL 16 | `5432` | Stores alerts, users, cases and audit data (`init.sql`) |
-| `webhook` | `webhook.py` | `5000` | Receives and parses Wazuh alerts |
-| `poller` | `main.py` | n/a | Syncs alerts from the webhook into PostgreSQL |
-| `app` | `app.py` | `5001` | Web UI, REST API, auth, cases and health checks |
+### Service Components
 
----
+| Service | Component | Port | Responsibility |
+|---|---|---:|---|
+| Database | PostgreSQL 16 | 5432 | Stores alerts, user information, incident cases, and audit records. |
+| Webhook | `webhook.py` | 5000 | Receives and processes incoming Wazuh alerts. |
+| Poller | `main.py` | Internal | Synchronizes parsed alerts into PostgreSQL. |
+| Application | `app.py` | 5001 | Provides the web dashboard, APIs, authentication, and incident management. |
+
+## Technology Stack
+
+**Backend**
+- Python
+- Flask
+- FastAPI / Uvicorn dependencies
+- SQLAlchemy
+- Psycopg2
+- Requests
+
+**Database**
+- PostgreSQL 16
+
+**Security Integration**
+- Wazuh Manager API
+- Wazuh Indexer
+- Wazuh Alert Integration
+- MITRE ATT&CK
+
+**Frontend**
+- HTML5
+- CSS3
+- JavaScript
+- Jinja2 Templates
+
+**Deployment**
+- Docker
+- Docker Compose
 
 ## Project Structure
 
 ```text
 ZERO/
-├── app.py              # Main Flask app: UI, REST API, auth, Wazuh integration
-├── webhook.py          # Wazuh webhook receiver and alert parser
-├── main.py             # Poller: webhook -> PostgreSQL
-├── models.py           # Data models
-├── init.sql            # Database schema / seed data
-├── templates/          # Jinja2 templates (dashboard, alerts, systems, health, incidents, login)
-├── static/css/         # Stylesheets
-├── Dockerfile
-├── docker-compose.yml
-└── requirements.txt
+│
+├── src/                    # Application source modules
+├── migrations/             # Database migrations
+│
+├── static/                 # Frontend static resources
+├── templates/              # HTML templates
+│
+├── app.py                  # Main Flask application
+├── webhook.py              # Wazuh webhook receiver
+├── main.py                 # Alert synchronization process
+├── models.py               # Data models
+├── wazuh_executor.py       # Wazuh response execution module
+├── sender.py               # Notification sender
+│
+├── app_vuln.py             # Vulnerability-related application
+├── init.sql                # Database initialization
+├── Dockerfile              # Docker image configuration
+├── docker-compose.yml      # Multi-container configuration
+├── requirements.txt        # Python dependencies
+├── .env.example            # Environment configuration template
+├── .gitignore
+│
+└── README.md
 ```
 
----
-
-## Quick Start
+## Installation and Setup
 
 ### Prerequisites
 
-- [Docker](https://docs.docker.com/get-docker/) and Docker Compose, **or** Python 3.10+ with PostgreSQL 14+
-- A running Wazuh manager with API access (default port `55000`)
+Make sure the following tools are installed:
 
-### Run with Docker
+- Python 3.10 or later
+- Docker
+- Docker Compose
+- Git
+- A running Wazuh Manager
+- Wazuh API credentials
+
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/naveen-kumar-2k5/ZERO.git
-cd ZERO
 
-# Review credentials and the Wazuh host first (see Configuration)
-docker compose up -d --build
+cd ZERO
 ```
 
-| Service | URL |
-|:---|:---|
-| Dashboard / UI | http://localhost:5001 |
-| Webhook receiver | http://localhost:5000 |
+### 2. Configure Environment Variables
 
-### Connect Wazuh to ZERO
+Create your environment configuration:
 
-Add this to your Wazuh manager's `ossec.conf`:
+```bash
+cp .env.example .env
+```
+
+Configure the required values in `.env`:
+
+```env
+SECRET_KEY=your-secret-key
+
+PG_DB=zerorespong_db
+PG_USER=zero
+PG_PASSWORD=your-database-password
+PG_HOST=db
+PG_PORT=5432
+
+WAZUH_HOST=https://YOUR_WAZUH_IP:55000
+WAZUH_USER=your-wazuh-user
+WAZUH_PASS=your-wazuh-password
+
+WAZUH_INDEXER_HOST=https://YOUR_WAZUH_IP:9200
+WAZUH_INDEXER_USER=admin
+WAZUH_INDEXER_PASS=your-indexer-password
+
+APP_ENV=development
+MASTER_KEY=your-32-hex-character-key
+```
+
+**Important:** Ensure that the environment variables are correctly wired into the Docker Compose services. The current Compose configuration contains inline environment values, so update those values or configure Compose interpolation before deployment.
+
+Never commit your actual `.env` file.
+
+### 3. Build the Docker Containers
+
+```bash
+docker compose build
+```
+
+### 4. Start ZERO
+
+```bash
+docker compose up -d
+```
+
+### 5. Verify Running Containers
+
+```bash
+docker compose ps
+```
+
+View application logs:
+
+```bash
+docker compose logs -f
+```
+
+View an individual service:
+
+```bash
+docker compose logs -f app
+docker compose logs -f webhook
+docker compose logs -f poller
+docker compose logs -f db
+```
+
+### 6. Access the Application
+
+| Component | URL |
+|---|---|
+| ZERO Dashboard | http://localhost:5001 |
+| Webhook Receiver | http://localhost:5000 |
+| PostgreSQL | localhost:5432 |
+
+## Wazuh Integration
+
+ZERO receives security events from Wazuh through its webhook receiver.
+
+Configure the Wazuh Manager to forward alerts to ZERO.
+
+Example integration configuration:
 
 ```xml
 <integration>
-  <name>custom-zero</name>
-  <hook_url>http://<ZERO_HOST>:5000/webhook</hook_url>
-  <alert_format>json</alert_format>
+    <name>custom-zero</name>
+    <hook_url>http://ZERO_HOST:5000/webhook</hook_url>
+    <alert_format>json</alert_format>
 </integration>
 ```
 
-Then restart the manager: `systemctl restart wazuh-manager`
+Replace `ZERO_HOST` with the reachable IP address or hostname of the ZERO server.
 
-<details>
-<summary><b>Manual setup (without Docker)</b></summary>
-
-<br/>
+Restart the Wazuh Manager after configuring the integration:
 
 ```bash
-git clone https://github.com/naveen-kumar-2k5/ZERO.git
-cd ZERO
-
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-
-# Create the database and load the schema
-psql -U postgres -c "CREATE USER zero WITH PASSWORD 'your-password';"
-psql -U postgres -c "CREATE DATABASE zerorespong_db OWNER zero;"
-psql -U zero -d zerorespong_db -f init.sql
-
-# Run each component in its own terminal
-python webhook.py   # port 5000
-python main.py      # poller
-python app.py       # port 5001
+sudo systemctl restart wazuh-manager
 ```
 
-</details>
+Ensure that the Wazuh Manager can communicate with the webhook service over the configured network.
 
----
+ZERO also uses the Wazuh Manager API for agent and alert information and the Wazuh Indexer for vulnerability-related information.
 
-## Configuration
+## Threat Classification
 
-All settings are read from environment variables.
+ZERO classifies incoming security alerts into four primary threat categories.
 
-<details>
-<summary><b>Show all environment variables</b></summary>
+| Category | Key | Description |
+|---|---|---|
+| Brute Force | `bf` | Repeated authentication failures and credential attacks. |
+| Privilege Escalation | `pe` | Attempts to obtain elevated privileges. |
+| File Integrity | `fim` | Unauthorized file changes and suspicious system modifications. |
+| Ransomware | `ra` | Ransomware-related activity and suspicious file encryption behavior. |
 
-<br/>
+### Alert Severity Mapping
 
-| Variable | Default | Description |
-|:---|:---|:---|
-| `SECRET_KEY` | `dev-only-secret-key-change-me` | Flask session secret. Change in production |
-| `PG_HOST` | `localhost` | PostgreSQL host |
-| `PG_PORT` | `5432` | PostgreSQL port |
-| `PG_DB` | `zerorespong_db` | Database name |
-| `PG_USER` | `zero` | Database user |
-| `PG_PASSWORD` | n/a | Database password |
-| `WAZUH_HOST` | `https://192.168.244.131:55000` | Wazuh API base URL |
-| `WAZUH_USER` | `wazuh-wui` | Wazuh API user |
-| `WAZUH_PASS` | n/a | Wazuh API password |
-| `WEBHOOK_URL` | `http://127.0.0.1:5000` | Webhook service URL (health checks) |
-| `UI_URL` | `http://127.0.0.1:5001` | UI service URL (health checks) |
-| `POLLER_STALE_SEC` | `300` | Seconds before alert sync is marked stale |
-| `API_URL` | n/a | Webhook alerts endpoint used by the poller |
+Severity is derived from Wazuh rule levels.
 
-</details>
+| Wazuh Level | Severity |
+|---|---|
+| 16 and above | Critical |
+| 14–15 | High |
+| 12–13 | Medium |
+| 0–11 | Low |
 
-> [!WARNING]
-> Move credentials out of source code and `docker-compose.yml` into a `.env` file or a secrets manager, and rotate any credentials that have already been committed.
+## Incident Management
 
----
+ZERO provides a structured incident case lifecycle to organize security investigations.
+
+```mermaid
+flowchart TD
+    A["Open"] --> B["Investigating"]
+    B --> C["Containing"]
+    C --> D["Contained"]
+    D --> E["Resolved"]
+    B --> F["False Positive"]
+```
+
+The incident management workflow supports:
+
+- Incident tracking.
+- Investigation progress.
+- Containment status.
+- Response playbook execution.
+- Case resolution.
+- False-positive classification.
+
+## Application Pages
+
+| Route | Description |
+|---|---|
+| `/login` | User authentication. |
+| `/dashboard` | Centralized SOC dashboard. |
+| `/alerts` | Security alert investigation and filtering. |
+| `/systems` | Monitored endpoint information. |
+| `/health` | Platform service health. |
+| `/incidents` | Incident case management. |
+| `/incidents/<id>` | Individual incident details and response playbook. |
 
 ## API Overview
 
-> [!NOTE]
-> All `/api/v1/*` endpoints (except login and `/healthz`) require an authenticated session.
+The platform provides REST API endpoints for authentication, monitoring, alerts, and dashboard operations.
 
 | Method | Endpoint | Description |
-|:---:|:---|:---|
-| ![POST](https://img.shields.io/badge/POST-49cc90?style=flat-square) | `/api/v1/auth/login` | Sign in with username and password |
-| ![POST](https://img.shields.io/badge/POST-49cc90?style=flat-square) | `/api/v1/auth/logout` | Sign out |
-| ![POST](https://img.shields.io/badge/POST-49cc90?style=flat-square) | `/api/v1/me/reset-password` | Change your own password |
-| ![GET](https://img.shields.io/badge/GET-61affe?style=flat-square) | `/api/v1/alerts/feed` | Alert feed (`sev`, `category`, `q`, `from`, `to`, `limit`) |
-| ![GET](https://img.shields.io/badge/GET-61affe?style=flat-square) | `/api/v1/dashboard` | Dashboard aggregates (`days` 1 to 30) |
-| ![GET](https://img.shields.io/badge/GET-61affe?style=flat-square) | `/api/v1/systems` | Monitored systems from Wazuh agents |
-| ![GET](https://img.shields.io/badge/GET-61affe?style=flat-square) | `/api/v1/health` | Component health checks |
-| ![GET](https://img.shields.io/badge/GET-61affe?style=flat-square) | `/healthz` | Liveness probe (DB connectivity) |
-| ![POST](https://img.shields.io/badge/POST-49cc90?style=flat-square) | `/webhook` *(port 5000)* | Wazuh alert ingestion |
-| ![GET](https://img.shields.io/badge/GET-61affe?style=flat-square) | `/api/v1/alerts` *(port 5000)* | Parsed alerts held by the webhook |
+|---|---|---|
+| POST | `/api/v1/auth/login` | Authenticate a user. |
+| POST | `/api/v1/auth/logout` | End the current session. |
+| POST | `/api/v1/me/reset-password` | Reset the authenticated user's password. |
+| GET | `/api/v1/alerts/feed` | Retrieve and filter security alerts. |
+| GET | `/api/v1/dashboard` | Retrieve dashboard statistics. |
+| GET | `/api/v1/systems` | Retrieve monitored systems. |
+| GET | `/api/v1/health` | Check platform health. |
+| GET | `/healthz` | Application liveness check. |
+| POST | `/webhook` | Receive Wazuh alerts. |
+| GET | `/api/v1/alerts` | Retrieve parsed webhook alerts. |
 
-### Severity Mapping
+Authenticated session access is required for the protected application APIs. Login and liveness endpoints are exceptions.
 
-| Wazuh Level | Severity |
-|:---:|:---|
-| `16+` | ![Critical](https://img.shields.io/badge/Critical-d73a4a?style=flat-square) |
-| `14 - 15` | ![High](https://img.shields.io/badge/High-f08c00?style=flat-square) |
-| `12 - 13` | ![Medium](https://img.shields.io/badge/Medium-f1c40f?style=flat-square) |
-| `0 - 11` | ![Low](https://img.shields.io/badge/Low-2ea44f?style=flat-square) |
+## Manual Development Setup
 
-### Threat Categories
+For development without Docker:
 
-| Key | Category |
-|:---:|:---|
-| `bf` | Brute Force |
-| `pe` | Privilege Escalation |
-| `fim` | File Integrity |
-| `ra` | Ransomware |
+### 1. Create a Virtual Environment
 
-### Incident Case Lifecycle
-
-```mermaid
-flowchart LR
-    A["open"] --> B["investigating"]
-    B --> C["containing"]
-    C --> D["contained"]
-    D --> E["resolved"]
-    B --> F["false-positive"]
+```bash
+python -m venv venv
 ```
 
----
+Activate it:
 
-## Pages
+**Linux:**
 
-| Route | Description |
-|:---|:---|
-| `/login` | Sign in |
-| `/` and `/dashboard` | SOC overview |
-| `/alerts` | Searchable alert feed |
-| `/systems` | Monitored endpoints and servers |
-| `/health` | Platform health |
-| `/incidents` | Incident case list |
-| `/incidents/<id>` | Case detail and playbook |
+```bash
+source venv/bin/activate
+```
 
----
+**Windows:**
 
-## Tech Stack
+```powershell
+venv\Scripts\activate
+```
 
-<div align="center">
+### 2. Install Dependencies
 
-<img src="https://skillicons.dev/icons?i=python,flask,postgres,docker,html,css,linux&theme=dark" alt="Tech stack"/>
+```bash
+pip install -r requirements.txt
+```
 
-</div>
+### 3. Configure PostgreSQL
 
----
+Create the database and user using your PostgreSQL administrator account.
+
+```sql
+CREATE USER zero WITH PASSWORD 'your-password';
+
+CREATE DATABASE zerorespong_db OWNER zero;
+```
+
+Initialize the database:
+
+```bash
+psql -U zero -d zerorespong_db -f init.sql
+```
+
+Configure the environment variables for your local database and Wazuh instance.
+
+### 4. Start the Services
+
+Run each component in a separate terminal:
+
+```bash
+python webhook.py
+```
+
+```bash
+python main.py
+```
+
+```bash
+python app.py
+```
+
+## Docker Management
+
+Stop all services:
+
+```bash
+docker compose down
+```
+
+Stop services and remove containers:
+
+```bash
+docker compose down
+```
+
+Rebuild after making code changes:
+
+```bash
+docker compose up -d --build
+```
+
+Follow logs:
+
+```bash
+docker compose logs -f
+```
+
+Restart a specific service:
+
+```bash
+docker compose restart app
+```
+
+**Note:** `docker compose down -v` also deletes the database volume and its persisted data. Use it only when you intentionally want to reset the database.
+
+## Security Considerations
+
+ZERO is intended for security monitoring and incident response environments.
+
+Before deploying outside a controlled lab:
+
+- Change all default credentials.
+- Rotate credentials that have been exposed in Git history.
+- Generate a strong Flask `SECRET_KEY`.
+- Store passwords and API credentials in environment variables or a secrets manager.
+- Restrict access to PostgreSQL.
+- Use HTTPS for production communication.
+- Configure proper TLS certificate verification for Wazuh connections.
+- Apply least-privilege permissions to Wazuh API accounts.
+- Restrict webhook access to trusted sources.
+- Use secure password hashing and session settings.
+- Review automated response permissions before enabling response actions.
 
 ## Contributing
 
-Contributions are welcome.
+Contributions, suggestions, and bug reports are welcome.
 
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/my-feature`
-3. Commit your changes: `git commit -m "Add my feature"`
-4. Push the branch: `git push origin feature/my-feature`
-5. Open a Pull Request
+1. Fork the repository.
+2. Create a feature branch.
 
----
+```bash
+git checkout -b feature/your-feature
+```
+
+3. Commit your changes.
+
+```bash
+git commit -m "Add your feature"
+```
+
+4. Push your branch.
+
+```bash
+git push origin feature/your-feature
+```
+
+5. Open a Pull Request.
 
 ## License
 
-No license has been specified yet. Add a `LICENSE` file (for example MIT) to define how others may use this project.
+No license has currently been specified. All rights are reserved by the repository owner unless a license is added.
+
+## Author
+
+**Naveen Kumar**
+
+GitHub: [@naveen-kumar-2k5](https://github.com/naveen-kumar-2k5)
+
+Project: [ZERO](https://github.com/naveen-kumar-2k5/ZERO)
 
 ---
 
-<div align="center">
-
-### Author
-
-**Naveen Kumar** | [@naveen-kumar-2k5](https://github.com/naveen-kumar-2k5)
-
-If you find ZERO useful, consider giving it a star.
-
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:2c5364,50:203a43,100:0f2027&height=120&section=footer" alt="footer" width="100%"/>
-
-</div>
+<p align="center">
+  <strong>ZERO — Centralized Security Monitoring. Structured Incident Response.</strong>
+</p>
