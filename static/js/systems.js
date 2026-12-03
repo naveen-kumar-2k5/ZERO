@@ -87,6 +87,118 @@ async function loadSystems() {
   }
 }
 
+function openAddEndpointWizard() {
+  let modal = document.getElementById('add-endpoint-modal');
+  if (modal) { modal.remove(); }
+  modal = document.createElement('div');
+  modal.id = 'add-endpoint-modal';
+  modal.className = 'modal-overlay';
+  modal.style.display = 'flex';
+  modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+  document.body.appendChild(modal);
+
+  modal.innerHTML = `
+    <div class="modal" onclick="event.stopPropagation()" style="max-width:640px">
+      <div class="modal-hd">
+        <span class="modal-title">
+          <i data-lucide="server" class="ui-icon"></i> Add endpoint
+        </span>
+        <button class="modal-close" onclick="document.getElementById('add-endpoint-modal').remove()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:13px;color:var(--text-2);margin-bottom:12px">
+          Steps: (1) enrol the agent in Wazuh, (2) issue a secret, (3) copy the
+          install script to the endpoint, (4) test the connection.
+        </p>
+        <div class="form-group">
+          <label class="form-label">Agent name (as in Wazuh)</label>
+          <input class="form-input" id="wiz-agent-name" placeholder="e.g. win-agent2">
+        </div>
+        <div id="wiz-status" style="margin-top:12px;font-size:13px"></div>
+        <div id="wiz-script-wrap" style="display:none;margin-top:16px">
+          <label class="form-label">Install script</label>
+          <pre id="wiz-script" style="white-space:pre-wrap;font-family:var(--font-code);
+               font-size:11.5px;background:#1e1e1e;color:#d4d4d4;
+               padding:12px;border-radius:6px;max-height:280px;overflow-y:auto"></pre>
+          <button class="btn btn-secondary btn-sm" style="margin-top:6px"
+                  onclick="copyInstallScript()">
+            <i data-lucide="clipboard" class="ui-icon"></i> Copy install script
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="document.getElementById('add-endpoint-modal').remove()">Close</button>
+        <button class="btn btn-primary" id="wiz-issue-btn" onclick="wizIssueSecret()">
+          <i data-lucide="key" class="ui-icon"></i> Issue secret
+        </button>
+        <button class="btn btn-success" id="wiz-test-btn" style="display:none" onclick="wizTestConnection()">
+          <i data-lucide="plug-zap" class="ui-icon"></i> Test connection
+        </button>
+      </div>
+    </div>`;
+  refreshIcons(modal);
+}
+
+async function wizIssueSecret() {
+  const name = document.getElementById('wiz-agent-name').value.trim();
+  if (!name) { alert('Enter the agent name.'); return; }
+  const status = document.getElementById('wiz-status');
+
+  status.innerHTML = '<span class="spin"></span> Issuing secret…';
+  try {
+    const r = await fetch(`/api/v1/automation/agents/${encodeURIComponent(name)}/rotate-secret`, {
+      method: 'POST',
+    });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
+
+    // Now get the install script
+    const r2 = await fetch(`/api/v1/automation/agents/${encodeURIComponent(name)}/install-script`);
+    const body2 = await r2.json();
+    if (!r2.ok || body2.status !== 'success') throw new Error(body2.error || 'Failed');
+
+    document.getElementById('wiz-script').textContent = body2.data.install_script;
+    document.getElementById('wiz-script-wrap').style.display = 'block';
+    document.getElementById('wiz-test-btn').style.display = 'inline-block';
+    status.innerHTML = `<span style="color:var(--c-low)">✓ Secret issued. Copy the script above, run it on the endpoint, then click Test.</span>`;
+  } catch (err) {
+    status.innerHTML = `<span style="color:var(--c-critical)">✗ ${err.message}</span>`;
+  }
+}
+
+async function wizTestConnection() {
+  const name = document.getElementById('wiz-agent-name').value.trim();
+  const status = document.getElementById('wiz-status');
+  status.innerHTML = '<span class="spin"></span> Testing connection…';
+
+  try {
+    const r = await fetch(`/api/v1/automation/agents/${encodeURIComponent(name)}/test`, {
+      method: 'POST',
+    });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
+
+    if (body.data.ok) {
+      status.innerHTML = `<span style="color:var(--c-low)">✓ Connected. Hostname: <code>${escapeHtml(body.data.stdout.trim())}</code></span>`;
+    } else {
+      status.innerHTML = `<span style="color:var(--c-critical)">✗ Connected, but command failed: ${escapeHtml(body.data.stderr || 'unknown')}</span>`;
+    }
+  } catch (err) {
+    status.innerHTML = `<span style="color:var(--c-critical)">✗ ${err.message}</span>`;
+  }
+}
+
+function copyInstallScript() {
+  const txt = document.getElementById('wiz-script').textContent;
+  navigator.clipboard.writeText(txt).then(() => {
+    const btn = event.target.closest('button');
+    const orig = btn.innerHTML;
+    btn.innerHTML = '<i data-lucide="check" class="ui-icon"></i> Copied';
+    refreshIcons(btn);
+    setTimeout(() => { btn.innerHTML = orig; refreshIcons(btn); }, 1500);
+  });
+}
+
 function applySysFilters() {
   const q      = (document.getElementById('sys-search').value || '').toLowerCase().trim();
   const status = document.getElementById('sys-filter-status').value;
@@ -142,6 +254,8 @@ function applySysFilters() {
   refreshIcons(tbody);
 }
 
+
+
 function viewLogs(host) {
   window.location = `/alerts?q=${encodeURIComponent(host)}`;
 }
@@ -157,3 +271,4 @@ function escapeJs(s) {
 // Initial load + auto refresh
 loadSystems();
 setInterval(loadSystems, 30000);
+

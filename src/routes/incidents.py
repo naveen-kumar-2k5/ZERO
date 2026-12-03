@@ -1,4 +1,3 @@
-"""Incident cases CRUD, step execution, evidence."""
 from datetime import timezone, timedelta
 
 from flask import Blueprint, jsonify, request, session
@@ -6,14 +5,13 @@ import base64
 from ..db import get_conn
 from ..helpers import (
     login_required, audit, case_event, row_to_case, next_case_ref,
-    lookup_agent_os, classify_category,
+    lookup_agent_os, classify_category, get_agent_secret, resolve_command
 )
 from ..playbooks import (
     PLAYBOOKS, THREAT_TO_PLAYBOOK, PLAYBOOK_TOTAL_STEPS, CASE_STATUSES,
     playbook_description,
 )
 
-# Kept at project root (alongside app.py)
 from sender import send_command
 
 
@@ -137,6 +135,17 @@ def api_incident_get(case_id):
     case["events"]   = events
     case["evidence"] = evidence
     case["agentOs"]  = agent_os
+    case["caseVariables"] = dict(row["case_variables"] or {})
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT step_num, step_type FROM playbook_steps
+                WHERE playbook_key = %s ORDER BY step_num
+            """, (row["playbook_key"],))
+            step_levels = {r["step_num"]: r["step_type"] for r in cur.fetchall()}
+    except Exception:
+        step_levels = {}
+    case["stepLevels"] = step_levels
 
     pb = PLAYBOOKS.get(row["playbook_key"] or "")
     if pb:
@@ -218,6 +227,12 @@ def api_incident_create():
             agent_os = lookup_agent_os(cur, full["agent_name"])
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
+    try:
+        from ..notifier import notify_new_case
+        from ..config import PUBLIC_URL
+        notify_new_case(new_row["id"], base_url=PUBLIC_URL)
+    except Exception:
+        pass
 
     data = row_to_case(full)
     data["agentOs"] = agent_os
@@ -283,6 +298,15 @@ def api_incident_update(case_id):
         updates.append("persons_affected = %s")
         params.append(n)
 
+    if "caseVariables" in body:
+        if not isinstance(body["caseVariables"], dict):
+            return jsonify({"status": "error",
+                            "error": "caseVariables must be an object"}), 400
+        # Merge rather than replace, so a partial update doesn't wipe other keys.
+        updates.append("case_variables = case_variables || %s::jsonb")
+        import json as _json
+        params.append(_json.dumps(body["caseVariables"]))
+
     if not updates:
         return jsonify({"status": "error", "error": "no valid fields to update"}), 400
 
@@ -337,6 +361,10 @@ def api_incident_update(case_id):
             if "personsAffected" in body:
                 case_event(cur, case_id, "case_edit",
                            f"Persons affected set to {row['persons_affected'] or 0}")
+            if "caseVariables" in body:
+                keys = ", ".join(body["caseVariables"].keys())
+                case_event(cur, case_id, "case_edit",
+                           f"Case variables updated: {keys}")
 
             agent_os = lookup_agent_os(cur, row["agent_name"])
     except Exception as e:
@@ -449,6 +477,12 @@ def api_incident_from_alert(alert_id):
             agent_os = lookup_agent_os(cur, full["agent_name"])
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
+    try:
+        from ..notifier import notify_new_case
+        from ..config import PUBLIC_URL
+        notify_new_case(new_row["id"], base_url=PUBLIC_URL)
+    except Exception:
+        pass
 
     data = row_to_case(full)
     data["agentOs"] = agent_os
@@ -480,6 +514,26 @@ def api_step_run(case_id, step_num):
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
 
+    command, missing = resolve_command(command, case)
+    if missing:
+        return jsonify({
+            "status": "error",
+            "error":  f"cannot resolve placeholder(s): {', '.join('['+m+']' for m in missing)}. "
+                      f"Fill them in on the case page, then re-run.",
+            "missing": missing,
+        }), 400
+
+    confirmation = step.get("requires_confirmation")
+    if confirmation:
+        expected_host, _ = resolve_command(confirmation, case)
+        provided = (body.get("confirm_host") or "").strip()
+        if provided != expected_host:
+            return jsonify({
+                "status": "error",
+                "error":  f"this step requires typing the hostname ({expected_host}) to confirm",
+                "requires_host": expected_host,
+            }), 428   # 428 Precondition Required
+
     if not command.strip():
         return jsonify({
             "status": "error",
@@ -494,6 +548,15 @@ def api_step_run(case_id, step_num):
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute("SELECT ip, port FROM agents WHERE name = %s", (agent_name,))
             row = cur.fetchone()
+            if not row or not row["ip"]:
+                return jsonify({
+                    "status": "error",
+                    "error": f"agent {agent_name!r} is not registered in the agents table",
+                }), 404
+            agent_ip   = str(row["ip"])
+            agent_port = int(row["port"] or 5055)
+
+            secret = get_agent_secret(cur, agent_name)
     except Exception as e:
         return jsonify({"status": "error", "error": str(e)}), 500
 
@@ -513,6 +576,7 @@ def api_step_run(case_id, step_num):
             target_os=platform,
             command=command,
             timeout=65,
+            secret_key=secret.encode("utf-8"),
         )
     except Exception as e:
         return jsonify({
@@ -807,3 +871,96 @@ def api_case_evidence_download(case_id, evidence_id):
             "Content-Length":      str(len(row["file_blob"])),
         },
     )
+@bp.route("/api/v1/incidents/<int:case_id>/vulnerabilities", methods=["GET"])
+@login_required
+def api_case_vulnerabilities(case_id):
+    """Fetch CVEs for the case's agent from the Wazuh Indexer."""
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT agent_name FROM cases WHERE id = %s", (case_id,))
+            row = cur.fetchone()
+            if not row:
+                return jsonify({"status": "error", "error": "case not found"}), 404
+            if not row["agent_name"]:
+                return jsonify({"status": "success",
+                                "data": {"counts": {}, "findings": []}})
+            agent = row["agent_name"]
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    try:
+        from app_vuln import build_search_body, _indexer_post, shape_hit, sort_hits, IDX_INDEX_PATTERN
+        body = build_search_body(agent=agent, limit=50)
+        res  = _indexer_post(f"{IDX_INDEX_PATTERN}/_search", body)
+        hits = res.get("hits", {}).get("hits", []) or []
+        findings = sort_hits([shape_hit(h) for h in hits])
+
+        # Count by severity
+        counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
+        for f in findings:
+            counts[f["severity"]] = counts.get(f["severity"], 0) + 1
+    except Exception as e:
+        return jsonify({"status": "success",
+                        "data": {"counts": {}, "findings": [],
+                                 "error": str(e)}})
+
+    return jsonify({"status": "success", "data": {
+        "agent":    agent,
+        "counts":   counts,
+        "findings": findings[:10],
+        "total":    len(findings),
+    }})
+
+
+@bp.route("/api/v1/incidents/<int:case_id>/steps/<int:step_num>/patch", methods=["POST"])
+@login_required
+def api_step_patch(case_id, step_num):
+    """
+    Approval-only patching step. Always assisted, never auto.
+    The actual patch command is queued as a normal send_command call
+    once the user types the case reference to confirm.
+    """
+    body = request.get_json(silent=True) or {}
+    confirm = (body.get("confirm") or "").strip()
+
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT case_ref, agent_name FROM cases WHERE id = %s", (case_id,))
+            case = cur.fetchone()
+            if not case:
+                return jsonify({"status": "error", "error": "case not found"}), 404
+            if confirm != case["case_ref"]:
+                return jsonify({
+                    "status": "error",
+                    "error": f"type the case reference ({case['case_ref']}) to confirm",
+                }), 428
+
+            cur.execute("SELECT ip, port FROM agents WHERE name = %s",
+                        (case["agent_name"],))
+            agent = cur.fetchone()
+            if not agent or not agent["ip"]:
+                return jsonify({"status": "error",
+                                "error": "agent not registered"}), 404
+
+            from ..helpers import get_agent_secret
+            secret = get_agent_secret(cur, case["agent_name"])
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    executed_by = session.get("display_name") or "IT Team"
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            case_event(cur, case_id, "step_run",
+                       f"Patching approved by {executed_by} (step {step_num + 1})",
+                       actor=executed_by)
+            audit(cur, "Patch approved", case["case_ref"],
+                  f"step {step_num + 1}; patch_package deferred",
+                  actor=executed_by)
+    except Exception:
+        pass
+
+    return jsonify({"status": "success", "data": {
+        "approved":   True,
+        "note":       "patch command recorded as approved; endpoint patch action pending",
+        "confirmedBy": executed_by,
+    }})

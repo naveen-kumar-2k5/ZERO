@@ -2,7 +2,7 @@
 from datetime import datetime, timezone, timedelta
 
 import psycopg2.extras
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request,session
 
 from ..db import get_conn
 from ..helpers import login_required, audit, case_event, row_to_case
@@ -288,3 +288,96 @@ def api_report_get(report_id):
         "createdAt":  r["created_at"].isoformat(),
         "payload":    r["snapshot"],
     }})
+# ── PDF + named notices ─────────────────────────────────
+@bp.route("/api/v1/reports/<int:report_id>/pdf", methods=["GET"])
+@login_required
+def api_report_pdf(report_id):
+    """Render the stored report snapshot to a PDF and stream it."""
+    from flask import Response
+    from ..notices import build_pdf_report
+
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT report_ref, snapshot FROM reports WHERE id = %s",
+                        (report_id,))
+            r = cur.fetchone()
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+    if not r:
+        return jsonify({"status": "error", "error": "report not found"}), 404
+
+    try:
+        pdf = build_pdf_report(r["snapshot"])
+    except Exception as e:
+        return jsonify({"status": "error", "error": f"pdf build failed: {e}"}), 500
+
+    return Response(
+        pdf,
+        mimetype="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{r["report_ref"]}.pdf"',
+            "Content-Length":      str(len(pdf)),
+        },
+    )
+
+
+@bp.route("/api/v1/incidents/<int:case_id>/notices/<kind>", methods=["POST"])
+@login_required
+def api_case_notice_generate(case_id, kind):
+    """Generate (and persist) a Board or Individual notice."""
+    if kind not in ("board", "individual"):
+        return jsonify({"status": "error",
+                        "error": "kind must be 'board' or 'individual'"}), 400
+
+    from ..notices import build_board_notice, build_individual_notice
+
+    actor = session.get("display_name") or "IT Team"
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            payload, err = _build_report_payload(case_id, cur)
+            if err:
+                return jsonify({"status": "error", "error": err}), 400
+
+            body = (build_board_notice(payload) if kind == "board"
+                    else build_individual_notice(payload))
+
+            cur.execute("""
+                INSERT INTO case_notices (case_id, kind, body, generated_by)
+                VALUES (%s, %s, %s, %s) RETURNING id, created_at
+            """, (case_id, kind, body, actor))
+            row = cur.fetchone()
+
+            case_event(cur, case_id, "notice",
+                       f"{kind.title()} notice generated", actor=actor)
+            audit(cur, f"{kind.title()} notice generated", payload["case"]["caseRef"],
+                  "stored in case_notices", actor=actor)
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    return jsonify({"status": "success", "data": {
+        "id":         row["id"],
+        "kind":       kind,
+        "body":       body,
+        "createdAt":  row["created_at"].isoformat(),
+    }}), 201
+
+
+@bp.route("/api/v1/incidents/<int:case_id>/notices", methods=["GET"])
+@login_required
+def api_case_notices_list(case_id):
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, kind, body, generated_by, created_at
+                FROM case_notices WHERE case_id = %s ORDER BY created_at DESC
+            """, (case_id,))
+            rows = cur.fetchall()
+    except Exception as e:
+        return jsonify({"status": "error", "error": str(e)}), 500
+
+    return jsonify({"status": "success", "data": [
+        {"id": r["id"], "kind": r["kind"], "body": r["body"],
+         "generatedBy": r["generated_by"],
+         "createdAt": r["created_at"].isoformat()}
+        for r in rows
+    ]})

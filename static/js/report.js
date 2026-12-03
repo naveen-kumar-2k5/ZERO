@@ -1,3 +1,5 @@
+let CURRENT_REPORT_ID = null;
+let CURRENT_CASE_ID   = null;
 function refreshIcons(root = document) {
   if (!window.lucide || !lucide.createIcons) return;
   const target = root && typeof root.querySelectorAll === 'function' ? root : document;
@@ -125,6 +127,8 @@ async function generateReport() {
     if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
 
     PREVIEW.reportRef = body.data.reportRef;
+    CURRENT_REPORT_ID = body.data.id;
+    CURRENT_CASE_ID   = body.data.caseId;
     PREVIEW.generatedAt = body.data.createdAt;
     renderPreview();
     loadHistory();
@@ -291,6 +295,76 @@ async function loadHistory() {
     </div>`;
   }
 }
+
+async function downloadPdf() {
+  if (!CURRENT_REPORT_ID) {
+    alert('Generate the report first, then download the PDF.');
+    return;
+  }
+  window.location = `/api/v1/reports/${CURRENT_REPORT_ID}/pdf`;
+}
+
+async function generateNotice(kind) {
+  if (!CURRENT_CASE_ID) {
+    alert('Generate the report first.');
+    return;
+  }
+  const btn = document.getElementById(kind === 'board' ? 'board-notice-btn' : 'indiv-notice-btn');
+  btn.disabled = true;
+  const orig = btn.innerHTML;
+  btn.innerHTML = '<span class="spin"></span> Generating…';
+
+  try {
+    const r = await fetch(`/api/v1/incidents/${CURRENT_CASE_ID}/notices/${kind}`, {
+      method: 'POST',
+    });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
+
+    // Show in a modal
+    showNoticeModal(kind, body.data.body);
+  } catch (err) {
+    alert(`Could not generate ${kind} notice: ` + err.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+    refreshIcons(btn);
+  }
+}
+
+function showNoticeModal(kind, text) {
+  let modal = document.getElementById('notice-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'notice-modal';
+    modal.className = 'modal-overlay';
+    modal.style.display = 'flex';
+    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    document.body.appendChild(modal);
+  }
+  const title = kind === 'board' ? 'DPDP Board Notice' : 'Individual Notice';
+  modal.innerHTML = `
+    <div class="modal" onclick="event.stopPropagation()" style="max-width:720px">
+      <div class="modal-hd">
+        <span class="modal-title">${title}</span>
+        <button class="modal-close" onclick="document.getElementById('notice-modal').remove()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <pre style="white-space:pre-wrap;font-family:var(--font-code);
+                    font-size:12px;background:#1e1e1e;color:#d4d4d4;
+                    padding:14px;border-radius:6px;max-height:400px;overflow-y:auto">${escapeHtml(text)}</pre>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="navigator.clipboard.writeText(${JSON.stringify(text)}); this.textContent='Copied'">
+          Copy
+        </button>
+        <button class="btn btn-primary" onclick="document.getElementById('notice-modal').remove()">Close</button>
+      </div>
+    </div>`;
+  refreshIcons(modal);
+}
+
+function printReport() { window.print(); }
 
 function escapeHtml(s) {
   return String(s ?? '')

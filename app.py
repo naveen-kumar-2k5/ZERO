@@ -12,7 +12,7 @@ from flask import Flask
 
 from src.config import SECRET_KEY, APP_ENV, MISSING_PROD_SECRETS
 from src.routes import register_blueprints
-from src.agents_sync import start_agent_sync_thread
+from src.agents_sync import start_agent_sync_thread , start_agent_sync_thread, start_escalation_thread
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
@@ -36,6 +36,8 @@ def create_app() -> Flask:
 
     # Start background Wazuh -> agents sync
     start_agent_sync_thread()
+    start_agent_sync_thread()
+    start_escalation_thread()
 
     return app
 

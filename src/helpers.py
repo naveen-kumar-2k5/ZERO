@@ -148,3 +148,76 @@ def row_to_alert(row):
         "target_user": row["target_user"],
         "mitre_id":    row["mitre_id"],
     }
+def get_agent_secret(cur, agent_name: str) -> str:
+    import os
+    cur.execute("""
+        SELECT name, secret_ciphertext, secret_nonce, secret_env_var
+        FROM agents WHERE name = %s
+    """, (agent_name,))
+    row = cur.fetchone()
+    if not row:
+        raise RuntimeError(f"agent {agent_name!r} is not registered")
+
+    if row["secret_ciphertext"] and row["secret_nonce"]:
+        from .secrets_store import decrypt_secret
+        return decrypt_secret(row["secret_ciphertext"], row["secret_nonce"])
+
+    env_name = row["secret_env_var"]
+    if env_name:
+        raw = os.environ.get(env_name)
+        if raw:
+            return raw
+
+    raise RuntimeError(
+        f"agent {agent_name!r} has no secret configured. "
+        f"Rotate it: POST /api/v1/automation/agents/{agent_name}/rotate-secret"
+    )
+# Placeholders that resolve from a top-level case field, not case_variables.
+_CASE_FIELD_PLACEHOLDERS = {
+    "ATTACKER_IP": "source_ip",
+    "username":    "target_user",
+    "agent":       "agent_name",
+}
+
+
+def resolve_command(raw: str, case_row) -> tuple[str, list[str]]:
+
+    if not raw:
+        return "", []
+
+    vars_obj = case_row.get("case_variables") or {}
+    if isinstance(vars_obj, str):
+        # psycopg2 with RealDictCursor usually gives dict for JSONB,
+        # but be defensive.
+        import json as _json
+        try:
+            vars_obj = _json.loads(vars_obj)
+        except Exception:
+            vars_obj = {}
+
+    import re
+    missing = []
+
+    def _sub(match: "re.Match[str]") -> str:
+        name = match.group(1)
+        if name in _ENV_PLACEHOLDERS:
+            import os as _os
+            val = _os.environ.get(_ENV_PLACEHOLDERS[name])
+        elif name in _CASE_FIELD_PLACEHOLDERS:
+            field = _CASE_FIELD_PLACEHOLDERS[name]
+            val = case_row.get(field)
+        else:
+            val = vars_obj.get(name)
+        if val is None or str(val).strip() == "":
+            missing.append(name)
+            return match.group(0)  # leave the placeholder in place
+        return str(val).strip()
+
+    resolved = re.sub(r"\[([A-Za-z0-9_]+)\]", _sub, raw)
+    return resolved, missing
+
+# Values injected from process env, not from the case.
+_ENV_PLACEHOLDERS = {
+    "backend_ip": "PLAYBOOK_BACKEND_IP",
+    "gateway_ip": "PLAYBOOK_GATEWAY_IP",
+}

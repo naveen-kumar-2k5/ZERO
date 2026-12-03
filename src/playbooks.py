@@ -1,4 +1,7 @@
 """Playbook definitions and step-action hints."""
+import os as _os
+PLAYBOOK_BACKEND_IP = _os.getenv("PLAYBOOK_BACKEND_IP", "192.168.244.131")
+PLAYBOOK_GATEWAY_IP = _os.getenv("PLAYBOOK_GATEWAY_IP", "192.168.244.1")
 
 THREAT_TO_PLAYBOOK = {
     "Brute Force":          "bruteforce",
@@ -63,40 +66,38 @@ PLAYBOOKS = {
         "name": "Ransomware Analysis & Response Guide",
         "steps": [
             {"title": "Isolate the affected system",
-             "plain": "Disconnect the affected computer from the network to stop active encryption and limit spread.",
-             "linux": "sudo iptables -I INPUT -j DROP\nsudo iptables -I OUTPUT -j DROP",
-             "windows": "netsh advfirewall set allprofiles firewallpolicy blockinbound,blockoutbound",
-             "expected": "The affected system can no longer communicate with the network."},
-            {"title": "Identify the ransomware activity",
-             "plain": "Identify the suspicious process, executable, file extensions, and network connections associated with the ransomware.",
-             "linux": "ps aux --sort=-%cpu | head -20\nnetstat -tulnp",
-             "windows": "Get-Process | Sort-Object CPU -Descending | Select -First 20\nnetstat -ano",
-             "expected": "You have identified the suspicious process and relevant network indicators."},
-            {"title": "Preserve evidence",
-             "plain": "Capture logs, process information, network information, screenshots, and suspicious file details before removing the malware.",
-             "linux": "dmesg > /tmp/kernel_log.txt\ncp /var/log/syslog /tmp/syslog_backup.txt",
-             "windows": "Get-EventLog -LogName Security -Newest 500 | Export-Csv events.csv\nipconfig /all > network_info.txt",
-             "expected": "Evidence is stored and can be attached to the incident case."},
-            {"title": "Stop the malicious process",
-             "plain": "Terminate the confirmed ransomware process after evidence has been preserved.",
-             "linux": "sudo kill -9 [PID]",
-             "windows": "Stop-Process -Id [PID] -Force",
-             "expected": "The ransomware process is no longer running."},
-            {"title": "Block the attacker connection",
-             "plain": "Block identified command-and-control or malicious external addresses.",
-             "linux": "sudo iptables -I OUTPUT -d [ATTACKER_IP] -j DROP",
-             "windows": 'New-NetFirewallRule -DisplayName "Block Ransomware C2" -Direction Outbound -RemoteAddress [ATTACKER_IP] -Action Block',
-             "expected": "The identified malicious connection is blocked."},
-            {"title": "Recover and verify",
-             "plain": "Restore affected files or systems from a known-clean backup.",
-             "linux": "rsync -av /backup/pre-attack/ /data/restored/",
-             "windows": "wbadmin start recovery -version:[BACKUP_VERSION]",
-             "expected": "Clean data is restored and the recovered system passes basic verification."},
-            {"title": "Confirm clean state and close",
-             "plain": "Confirm the ransomware activity has stopped and the response record is complete before closing the incident.",
-             "linux": "# Verify services, logs, and restored files before reconnecting the host",
-             "windows": "# Verify services, logs, and restored files before reconnecting the host",
-             "expected": "The environment is stable and the incident is ready to close."},
+             "plain": "Block all inbound and outbound traffic EXCEPT to the ZeroRespond backend and the lab gateway, so you can still control the host and the response stays reversible. Undo with the matching '-D' rules when containment is complete.",
+             "linux": (
+                 "sudo iptables -I OUTPUT -d {backend_ip} -j ACCEPT\n"
+                 "sudo iptables -I OUTPUT -d {gateway_ip} -j ACCEPT\n"
+                 "sudo iptables -I INPUT -s {backend_ip} -j ACCEPT\n"
+                 "sudo iptables -I INPUT -s {gateway_ip} -j ACCEPT\n"
+                 "sudo iptables -A OUTPUT -j DROP\n"
+                 "sudo iptables -A INPUT -j DROP"
+             ),
+             "windows": (
+                 'New-NetFirewallRule -DisplayName "ZR-Isolate-Allow-Backend" '
+                 '-Direction Outbound -RemoteAddress {backend_ip} -Action Allow\n'
+                 'New-NetFirewallRule -DisplayName "ZR-Isolate-Allow-Gateway" '
+                 '-Direction Outbound -RemoteAddress {gateway_ip} -Action Allow\n'
+                 'New-NetFirewallRule -DisplayName "ZR-Isolate-Block-Out" '
+                 '-Direction Outbound -Action Block'
+             ),
+             "undo_linux": (
+                 "sudo iptables -D OUTPUT -j DROP\n"
+                 "sudo iptables -D INPUT -j DROP\n"
+                 "sudo iptables -D INPUT -s {gateway_ip} -j ACCEPT\n"
+                 "sudo iptables -D INPUT -s {backend_ip} -j ACCEPT\n"
+                 "sudo iptables -D OUTPUT -d {gateway_ip} -j ACCEPT\n"
+                 "sudo iptables -D OUTPUT -d {backend_ip} -j ACCEPT"
+             ),
+             "undo_windows": (
+                 'Remove-NetFirewallRule -DisplayName "ZR-Isolate-Block-Out"\n'
+                 'Remove-NetFirewallRule -DisplayName "ZR-Isolate-Allow-Gateway"\n'
+                 'Remove-NetFirewallRule -DisplayName "ZR-Isolate-Allow-Backend"'
+             ),
+             "requires_confirmation": "{agent_name}",
+             "expected": "The affected system can still talk to the ZeroRespond backend and the gateway; all other traffic is dropped. Undo restores full network access."},
         ],
     },
     "bruteforce": {

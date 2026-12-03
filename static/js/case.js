@@ -21,6 +21,44 @@ function tickClock() {
 }
 tickClock(); setInterval(tickClock, 1000);
 
+
+async function loadDeadline() {
+  try {
+    const r = await fetch(`/api/v1/incidents/${CASE_ID}/deadline`, { cache: 'no-store' });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') return;
+    renderDeadline(body.data);
+  } catch (_) { /* silent — banner just doesn't render */ }
+}
+
+function renderDeadline(d) {
+  const el = document.getElementById('deadline-banner');
+  if (!el) return;
+
+  const fmt = (iso) => new Date(iso).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short',
+    hour: '2-digit', minute: '2-digit'
+  }) + ' IST';
+
+  const pill = (item, label) => {
+    const cls = item.state; // ok | warn | urgent | expired | met
+    const txt = item.state === 'met' ? 'met'
+              : item.state === 'expired' ? `expired ${Math.abs(Math.round(item.hoursLeft))}h ago`
+              : `${item.hoursLeft.toFixed(1)}h left`;
+    return `<span class="dl-pill ${cls}">
+      <strong>${label}</strong> · due ${fmt(item.deadline)} · ${txt}
+    </span>`;
+  };
+
+  el.innerHTML = `
+    <div class="deadline-wrap">
+      ${pill(d.certIn,    'CERT-In (6h)')}
+      ${pill(d.dpdpBoard, 'DPDP Board (72h)')}
+      ${d.closed ? '<span class="dl-pill met">case closed</span>' : ''}
+    </div>`;
+  refreshIcons(el);
+}
+
 // ── load ─────────────────────────────────────────────
 async function loadCase() {
   try {
@@ -35,6 +73,8 @@ async function loadCase() {
       }
     }
     render();
+    loadDeadline();
+    loadCaseVulns();
 
     // Prefetch previews for the active step and any open step so the pane
     // shows Run / guard banner without the user needing to click around.
@@ -116,6 +156,7 @@ function render() {
         </div>
       </div>
       <div class="case-desc"><i data-lucide="triangle-alert" class="ui-icon"></i> ${escapeHtml(c.description || '')}</div>
+      <div id="deadline-banner" style="margin-top:12px"></div>
     </div>`;
 
   // ── step dots ──
@@ -194,6 +235,13 @@ function render() {
         <span class="pb-name"><i data-lucide="book-open" class="ui-icon"></i> ${escapeHtml(pb.name)}</span>
         ${reportBtn}
       </div>
+      ${c.mode === 'auto'
+        ? `<div style="display:flex;gap:8px;margin:10px 0">
+              <button class="btn btn-primary btn-sm" onclick="runAuto()">
+                <i data-lucide="play-circle" class="ui-icon"></i> Run all auto steps
+              </button>
+            </div>`
+        : ''}
       ${stepsHtml}
     </div>`;
 
@@ -251,6 +299,18 @@ function render() {
           <i data-lucide="pencil" class="ui-icon"></i> Edit
         </button>
       </div>
+      <div class="card">
+        <div class="card-title" style="margin-bottom:12px">
+          <i data-lucide="shield-alert" class="ui-icon"></i> Host Vulnerabilities
+        </div>
+        <div id="case-vuln-card">
+          <div style="font-size:13px;color:var(--text-3)">Loading…</div>
+        </div>
+        <div class="divider"></div>
+        <button class="btn btn-secondary btn-sm" style="width:100%" onclick="approvePatch()">
+          <i data-lucide="wrench" class="ui-icon"></i> Approve patch (admin only)
+        </button>
+      </div>
 
       <!-- Read-only display -->
       <div class="dpdp-fields" id="case-details-view">
@@ -270,6 +330,16 @@ function render() {
                  placeholder="e.g. administrator"
                  value="${escapeHtml(c.targetUser || '')}">
         </div>
+              <div class="form-group" style="margin-bottom:10px">
+          <label class="form-label" style="font-size:11.5px">Case variables (JSON)</label>
+          <textarea class="form-input" id="edit-case-vars" rows="3"
+                    style="font-family:var(--font-code);font-size:12px"
+                    placeholder='{"PID": "1234", "BACKUP_VERSION": "2026-11-01", "FILE": "/etc/passwd"}'></textarea>
+          <div style="font-size:11.5px;color:var(--text-3);margin-top:4px">
+            Values for playbook placeholders like <code>[PID]</code>, <code>[BACKUP_VERSION]</code>, <code>[FILE]</code>.
+          </div>
+        </div>
+
         <div class="form-group" style="margin-bottom:10px">
           <label class="form-label" style="font-size:11.5px">Source IP</label>
           <input class="form-input" id="edit-source-ip"
@@ -319,6 +389,7 @@ function render() {
     </div>`;
 
   refreshIcons(document.getElementById('case-root'));
+  loadDeadline();
 }
 
 // ── terminal section ─────────────────────────────────
@@ -416,6 +487,14 @@ function renderTerminalSection(i, step) {
       </div>`;
     }
   }
+  let missingBanner = '';
+  if (state.missing && state.missing.length) {
+    missingBanner = `<div class="zr-term-guard fail">
+      <i data-lucide="alert-triangle" class="ui-icon"></i>
+      Missing: ${state.missing.map(m => '<code>['+m+']</code>').join(', ')}.
+      Fill in via <strong>Incident Details → Edit</strong> on the case, then re-run.
+    </div>`;
+  }
 
   // Buttons
   let actions = '';
@@ -472,6 +551,12 @@ function renderTerminalSection(i, step) {
           : ''}
       </div>`;
   }
+  const level = CASE.stepLevels && CASE.stepLevels[i];
+  if (level && level !== 'manual') {
+    actions += `<span style="font-size:11px;color:var(--text-3);margin-left:6px;align-self:center">
+      automation: ${level}
+    </span>`;
+  }
 
   return `
     <div class="zr-term">
@@ -486,12 +571,101 @@ function renderTerminalSection(i, step) {
       ${footLine ? `<div class="zr-term-foot">${footLine}</div>` : ''}
     </div>
     ${guardBanner}
+    ${missingBanner}
     <div class="step-expected">
       <div class="exp-lbl"><i data-lucide="circle-check" class="ui-icon"></i> What you should see:</div>
       ${escapeHtml(step.expected)}
     </div>
     ${actions}
   `;
+}
+
+async function loadCaseVulns() {
+  const el = document.getElementById('case-vuln-card');
+  if (!el) return;
+  try {
+    const r = await fetch(`/api/v1/incidents/${CASE_ID}/vulnerabilities`, { cache: 'no-store' });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
+    const d = body.data;
+
+    if (d.error) {
+      el.innerHTML = `<div style="font-size:12px;color:var(--c-high)">Indexer unreachable: ${escapeHtml(d.error)}</div>`;
+      return;
+    }
+    if (!d.total) {
+      el.innerHTML = `<div style="font-size:13px;color:var(--c-low)">
+        <i data-lucide="circle-check" class="ui-icon"></i>
+        No open CVEs reported for <strong>${escapeHtml(d.agent)}</strong>.
+      </div>`;
+      refreshIcons(el);
+      return;
+    }
+
+    const pill = (sev, n) => {
+      const colors = {
+        Critical: 'var(--c-critical-bg)',
+        High:     'var(--c-high-bg)',
+        Medium:   'var(--c-medium-bg)',
+        Low:      'var(--c-low-bg)',
+      };
+      const fg = {
+        Critical: 'var(--c-critical)',
+        High:     'var(--c-high)',
+        Medium:   'var(--c-medium)',
+        Low:      'var(--c-low)',
+      };
+      return `<span style="display:inline-block;padding:3px 9px;border-radius:10px;
+                          background:${colors[sev]};color:${fg[sev]};
+                          font-size:11.5px;font-weight:700;margin-right:6px">
+        ${sev}: ${n}
+      </span>`;
+    };
+
+    const rows = d.findings.slice(0, 5).map(f => `
+      <div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">
+        <div style="font-family:var(--font-code);color:var(--text-1)">${escapeHtml(f.cve)}</div>
+        <div style="color:var(--text-3)">
+          ${escapeHtml(f.severity)} · CVSS ${f.cvss || '—'} · ${escapeHtml(f.package || '—')}
+        </div>
+      </div>`).join('');
+
+    el.innerHTML = `
+      <div style="margin-bottom:10px">
+        ${Object.entries(d.counts).filter(([_,n]) => n > 0).map(([sev,n]) => pill(sev,n)).join('')}
+      </div>
+      ${rows}
+      <div style="margin-top:8px;font-size:11.5px;color:var(--text-3)">
+        ${d.total > 5 ? `Showing 5 of ${d.total} findings. ` : ''}
+        <a href="/vulnerabilities" style="color:var(--accent)">See all →</a>
+      </div>`;
+    refreshIcons(el);
+  } catch (err) {
+    el.innerHTML = `<div style="font-size:12px;color:var(--c-critical)">Could not load vulnerabilities: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function approvePatch() {
+  const confirm = prompt('Approving a patch executes the endpoint\'s package manager.\n\n' +
+                         'Type the case reference to confirm:');
+  if (confirm === null) return;
+  try {
+    const r = await fetch(`/api/v1/incidents/${CASE_ID}/steps/0/patch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: confirm.trim() }),
+    });
+    const body = await r.json();
+    if (r.status === 428) {
+      alert(body.error || 'confirmation required');
+      return;
+    }
+    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
+    alert('Patch approval recorded.');
+    await loadCase();
+  } catch (err) {
+    alert('Could not approve patch: ' + err.message);
+  }
 }
 
 // Re-render just the bottom half of one step body, preserving scroll and
@@ -613,6 +787,16 @@ async function updateStatus(val) {
 }
 
 async function updateMode(val) {
+  if (val === 'auto') {
+    if (!confirm(
+      'Auto mode is dangerous.\n\n' +
+      'Only steps marked auto in the playbook will run unattended. ' +
+      'Steps that block IPs, lock accounts, or isolate the host are ' +
+      'NEVER run automatically — they always require a human.\n\n' +
+      'The auto runner stops on the first failure.\n\n' +
+      'Enable auto mode?'
+    )) return;
+  }
   try {
     const r = await fetch(`/api/v1/incidents/${CASE_ID}`, {
       method: 'PATCH',
@@ -631,6 +815,13 @@ async function toggleEditDetails() {
   const view = document.getElementById('case-details-view');
   const edit = document.getElementById('case-details-edit');
   if (!view || !edit) return;
+
+  const cvEl = document.getElementById('edit-case-vars');
+  if (cvEl && CASE && CASE.caseVariables) {
+    cvEl.value = Object.keys(CASE.caseVariables).length
+      ? JSON.stringify(CASE.caseVariables, null, 2)
+      : '';
+  }
 
   const opening = edit.style.display === 'none';
   view.style.display = opening ? 'none' : 'block';
@@ -661,12 +852,23 @@ async function saveCaseDetails() {
   const targetUserEl     = document.getElementById('edit-target-user');
   const dataCategoriesEl = document.getElementById('edit-data-categories');
   const personsEl        = document.getElementById('edit-persons');
-
+  const patch            = {};
   const agent            = agentEl ? agentEl.value.trim() : (CASE.agent || '');
   const sourceIp         = sourceIpEl ? sourceIpEl.value.trim() : '';
   const targetUser       = targetUserEl ? targetUserEl.value.trim() : '';
   const dataCategories   = dataCategoriesEl ? dataCategoriesEl.value.trim() : '';
   const personsAffected  = personsEl ? parseInt(personsEl.value || '0', 10) : 0;
+  const caseVarsEl = document.getElementById('edit-case-vars');
+  if (caseVarsEl && caseVarsEl.value.trim()) {
+    try {
+      const parsed = JSON.parse(caseVarsEl.value);
+      if (typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('must be an object');
+      patch.caseVariables = parsed;
+    } catch (e) {
+      alert('Case variables must be a JSON object: ' + e.message);
+      return;
+    }
+  }
 
   if (sourceIp && !/^(\d{1,3}\.){3}\d{1,3}$/.test(sourceIp) && sourceIp.indexOf(':') === -1) {
     alert('Source IP does not look like a valid IPv4 or IPv6 address.');
@@ -680,8 +882,6 @@ async function saveCaseDetails() {
     alert('Persons affected must be a non-negative number.');
     return;
   }
-
-  const patch = {};
   if ((CASE.agent          || '') !== agent)          patch.agent          = agent;
   if ((CASE.sourceIp       || '') !== sourceIp)       patch.sourceIp       = sourceIp;
   if ((CASE.targetUser     || '') !== targetUser)     patch.targetUser     = targetUser;
@@ -718,6 +918,10 @@ async function loadPreview(i) {
     guardOk: hasCmd ? true : undefined,
     agent: CASE ? CASE.agent : null,
   };
+  const stepDef = CASE.playbook.steps[i];
+  if (stepDef && stepDef.requires_confirmation) {
+    RUN_STATES[i].requiresHost = CASE.agent || '';
+  }
   rerenderStepBody(i);
 }
 
@@ -756,6 +960,19 @@ async function runStep(i, isUndo) {
     `The click is the approval.`
   )) return;
 
+  let confirmHost = '';
+  if (state.requiresHost) {
+    confirmHost = prompt(
+      `This step is destructive.\n\n` +
+      `Type the hostname (${state.requiresHost}) to confirm:`
+    );
+    if (confirmHost === null) return;
+    if (confirmHost.trim() !== state.requiresHost) {
+      alert(`Hostname did not match. Expected: ${state.requiresHost}`);
+      return;
+    }
+  }
+
   RUN_STATES[i] = { ...(RUN_STATES[i] || {}), status: 'running', result: null, error: null };
   rerenderStepBody(i);
 
@@ -763,34 +980,48 @@ async function runStep(i, isUndo) {
     const r = await fetch(`/api/v1/incidents/${CASE_ID}/steps/${i}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ platform: CUR_PLATFORM }),
+      body: JSON.stringify({
+        platform:     CUR_PLATFORM,
+        confirm_host: confirmHost,
+      }),
     });
     const body = await r.json();
+
+    if (r.status === 428) {
+      RUN_STATES[i] = {
+        ...RUN_STATES[i],
+        status: 'failed',
+        error: body.error || 'hostname confirmation required',
+        requiresHost: body.requires_host,
+      };
+      rerenderStepBody(i);
+      return;
+    }
 
     if (!r.ok || body.status !== 'success') {
       RUN_STATES[i] = {
         ...RUN_STATES[i],
         status: 'failed',
         error: body.error || `HTTP ${r.status}`,
+        missing: body.missing || null,
       };
       rerenderStepBody(i);
       return;
     }
 
-    // Synchronous response — output is here right now
     RUN_STATES[i] = {
       ...RUN_STATES[i],
       status: body.data.ok ? 'done' : 'failed',
       result: {
-        stdout: body.data.stdout,
-        stderr: body.data.stderr,
+        stdout:     body.data.stdout,
+        stderr:     body.data.stderr,
         returncode: body.data.returncode,
-        command: body.data.command,
+        command:    body.data.command,
       },
-      error: body.data.ok ? null : (body.data.stderr || 'Command failed'),
+      error: body.data.ok ? null : (body.data.stderr || 'command failed'),
     };
     rerenderStepBody(i);
-    setTimeout(loadCase, 800);  // refresh timeline + evidence
+    setTimeout(loadCase, 800);
   } catch (err) {
     RUN_STATES[i] = { ...RUN_STATES[i], status: 'failed', error: err.message };
     rerenderStepBody(i);
@@ -888,6 +1119,22 @@ async function attachEvidence() {
     alert('Could not upload evidence: ' + err.message);
   }
 }
+
+async function runAuto() {
+  if (!confirm('Run every auto-eligible step in order?\n\n' +
+               'The runner stops on first failure. Destructive steps ' +
+               '(block_ip, lock_account, isolation) are skipped automatically.')) return;
+  try {
+    const r = await fetch(`/api/v1/incidents/${CASE_ID}/auto-run`, { method: 'POST' });
+    const body = await r.json();
+    if (!r.ok || body.status !== 'success') throw new Error(body.error || `HTTP ${r.status}`);
+    const d = body.data;
+    alert(d.message + `\n\nExecuted: ${d.executed.length} step(s)`);
+    await loadCase();
+  } catch (err) {
+    alert('Auto-run failed: ' + err.message);
+  }
+}
 // ── escape ───────────────────────────────────────────
 function escapeHtml(s) {
   return String(s ?? '')
@@ -897,13 +1144,7 @@ function escapeHtml(s) {
 
 // ── boot ─────────────────────────────────────────────
 loadCase();
-setInterval(() => {
-  const anyRunning = Object.values(RUN_STATES).some(
-    s => s && (s.status === 'running' || s.status === 'queued')
-  );
-  const modalOpen = document.getElementById('evidence-modal').style.display !== 'none';
-  if (!anyRunning && !modalOpen) loadCase();
-}, 30000);
+
 
 window.addEventListener('beforeunload', () => {
   Object.values(RUN_STATES).forEach(s => { if (s && s._timer) clearInterval(s._timer); });

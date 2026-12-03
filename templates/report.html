@@ -86,8 +86,17 @@
     <div class="divider"></div>
     <div class="rpt-preview" id="rpt-preview"></div>
     <div style="display:flex;gap:12px;margin-top:16px;flex-wrap:wrap" class="rpt-footer">
-      <button class="btn btn-primary" onclick="window.print()">
+      <button class="btn btn-primary" onclick="printReport()">
         <i data-lucide="printer" class="ui-icon"></i> Print / Save PDF
+      </button>
+      <button class="btn btn-secondary" id="download-pdf-btn" onclick="downloadPdf()">
+        <i data-lucide="download" class="ui-icon"></i> Download PDF
+      </button>
+      <button class="btn btn-secondary" id="board-notice-btn" onclick="generateNotice('board')">
+        <i data-lucide="scale" class="ui-icon"></i> DPDP Board Notice
+      </button>
+      <button class="btn btn-secondary" id="indiv-notice-btn" onclick="generateNotice('individual')">
+        <i data-lucide="user" class="ui-icon"></i> Individual Notice
       </button>
       <button class="btn btn-secondary" id="copy-cert-btn" onclick="copyCert()">
         <i data-lucide="mail" class="ui-icon"></i> Copy reporting email

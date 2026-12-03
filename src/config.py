@@ -35,3 +35,4 @@ MISSING_PROD_SECRETS = [
 # ── Password hashing ──────────────────────────────────
 PBKDF2_ITERATIONS = 600_000
 PBKDF2_PREFIX     = "pbkdf2_sha256"
+PUBLIC_URL = os.getenv("PUBLIC_URL", "http://127.0.0.1:5001")

@@ -76,8 +76,16 @@
     .status-chip.demo{background:var(--c-high-bg);color:var(--c-high)}
     .status-chip.disconnected{background:var(--c-critical-bg);color:var(--c-critical)}
 
+    .notify-subsection{
+      margin-top:14px;padding-top:14px;border-top:1px dashed var(--border);
+    }
+    .notify-hint{
+      font-size:11.5px;color:var(--text-3);margin-top:6px;line-height:1.5;
+    }
+
     @media(max-width:900px){
       .settings-grid,.p3-settings-grid{grid-template-columns:1fr}
+      .notify-three-col{grid-template-columns:1fr !important}
     }
   </style>
 </head>
@@ -140,6 +148,7 @@
 
     <form onsubmit="event.preventDefault(); saveSettings();">
 
+      <!-- ── Organisation + DPO ── -->
       <div class="settings-grid">
         <div class="settings-card">
           <div class="settings-card-title">
@@ -196,6 +205,7 @@
         </div>
       </div>
 
+      <!-- ── DPDP Compliance ── -->
       <div class="settings-card" style="margin-bottom:20px">
         <div class="settings-card-title">
           <i data-lucide="scale" class="ui-icon"></i> DPDP Compliance Settings
@@ -223,6 +233,98 @@
         </div>
       </div>
 
+      <!-- ── Notifications (multi-channel) ── -->
+      <div class="settings-card" style="margin-bottom:20px">
+        <div class="settings-card-title">
+          <i data-lucide="bell" class="ui-icon"></i> Notifications
+        </div>
+
+        <div class="notify-three-col" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
+          <div class="settings-field">
+            <label class="settings-lbl" for="s-notify-channel">Channel</label>
+            <select class="settings-val" id="s-notify-channel" onchange="onNotifyChannelChange()">
+              <option value="none">Disabled</option>
+              <option value="slack">Slack (webhook)</option>
+              <option value="teams">Microsoft Teams (webhook)</option>
+              <option value="smtp">Email (custom SMTP)</option>
+              <option value="gmail">Gmail (app password)</option>
+            </select>
+          </div>
+          <div class="settings-field">
+            <label class="settings-lbl" for="s-notify-min-sev">Notify on severity ≥</label>
+            <select class="settings-val" id="s-notify-min-sev">
+              <option value="medium">Medium</option>
+              <option value="high" selected>High</option>
+              <option value="critical">Critical only</option>
+            </select>
+          </div>
+          <div class="settings-field">
+            <label class="settings-lbl" for="s-escalate">Escalate if unacknowledged after</label>
+            <div style="display:flex;align-items:center;gap:6px">
+              <input class="settings-val" id="s-escalate" type="number" value="30" min="5">
+              <span style="font-size:12.5px;color:var(--text-3);white-space:nowrap">minutes</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Slack / Teams block -->
+        <div class="notify-subsection" id="notify-webhook-fields" style="display:none">
+          <div class="settings-field" style="margin-bottom:0">
+            <label class="settings-lbl" for="s-webhook-url">Incoming webhook URL</label>
+            <input class="settings-val" id="s-webhook-url"
+                   placeholder="https://hooks.slack.com/services/… or https://outlook.office.com/webhook/…">
+            <div class="notify-hint" id="webhook-hint"></div>
+          </div>
+        </div>
+
+        <!-- SMTP / Gmail block -->
+        <div class="notify-subsection" id="notify-smtp-fields" style="display:none">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+            <div class="settings-field">
+              <label class="settings-lbl" for="s-smtp-host">SMTP host</label>
+              <input class="settings-val" id="s-smtp-host" placeholder="smtp.gmail.com">
+            </div>
+            <div class="settings-field">
+              <label class="settings-lbl" for="s-smtp-port">SMTP port</label>
+              <input class="settings-val" id="s-smtp-port" type="number" value="587">
+            </div>
+            <div class="settings-field">
+              <label class="settings-lbl" for="s-smtp-user">SMTP username</label>
+              <input class="settings-val" id="s-smtp-user" placeholder="alerts@example.com">
+            </div>
+            <div class="settings-field">
+              <label class="settings-lbl" for="s-smtp-pass">App password</label>
+              <input class="settings-val" id="s-smtp-pass" type="password"
+                     placeholder="(leave empty to keep existing)">
+            </div>
+            <div class="settings-field">
+              <label class="settings-lbl" for="s-from-addr">From address</label>
+              <input class="settings-val" id="s-from-addr" placeholder="zerorespond@example.com">
+            </div>
+            <div class="settings-field">
+              <label class="settings-lbl" for="s-to-addrs">To addresses (comma-separated)</label>
+              <input class="settings-val" id="s-to-addrs" placeholder="soc@example.com, ciso@example.com">
+            </div>
+          </div>
+          <div class="notify-hint">
+            <strong>Gmail:</strong> enable 2-Step Verification, then create an
+            <em>App Password</em> at <code>myaccount.google.com/apppasswords</code> and
+            paste it above (not your login password).<br>
+            <strong>Outlook / Microsoft 365:</strong> some tenants block SMTP AUTH —
+            if sending fails, ask IT to enable it for your mailbox.
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:12px;margin-top:16px">
+          <button type="button" class="btn btn-secondary btn-sm"
+                  onclick="testNotification()" id="test-notify-btn">
+            <i data-lucide="send" class="ui-icon"></i> Send test notification
+          </button>
+          <span id="test-notify-result" style="font-size:12.5px"></span>
+        </div>
+      </div>
+
+      <!-- ── Save row ── -->
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:28px">
         <button type="submit" class="btn btn-primary" id="save-btn">
           <i data-lucide="save" class="ui-icon"></i> Save Changes
@@ -247,7 +349,7 @@
         </div>
         <i data-lucide="chevron-right" class="ui-icon" style="margin-left:auto;color:var(--text-3)"></i>
       </button>
-      <button class="p3-settings-card" onclick="notImplemented('Users')">
+      <button class="p3-settings-card" onclick="window.location='/settings/users'">
         <div class="p3-settings-icon"><i data-lucide="users" class="ui-icon"></i></div>
         <div>
           <strong>Users</strong>
@@ -291,130 +393,6 @@
   </div>
 </main>
 
-<script>
-function refreshIcons(root = document) {
-  if (!window.lucide || !lucide.createIcons) return;
-  const target = root && typeof root.querySelectorAll === 'function' ? root : document;
-  lucide.createIcons({ root: target, attrs: { 'stroke-width': 1.9 } });
-}
-document.addEventListener('DOMContentLoaded', refreshIcons);
-
-function tickClock() {
-  const ist = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
-  const p = n => String(n).padStart(2, '0');
-  document.getElementById('live-time').textContent =
-    `${p(ist.getHours())}:${p(ist.getMinutes())}:${p(ist.getSeconds())} IST`;
-}
-tickClock(); setInterval(tickClock, 1000);
-
-// ── Load settings from API ────────────────────────────
-async function loadSettings() {
-  try {
-    const r = await fetch('/api/v1/settings', { cache: 'no-store' });
-    const body = await r.json();
-    if (!r.ok || body.status !== 'success') throw new Error(body.error || 'Failed');
-    fillForm(body.data);
-  } catch (err) {
-    const eb = document.getElementById('error-banner');
-    eb.textContent = 'Could not load settings: ' + err.message;
-    eb.style.display = 'block';
-  }
-}
-
-function fillForm(s) {
-  document.getElementById('s-orgname').value  = s.orgName  || '';
-  document.getElementById('s-orgtype').value  = s.orgType  || 'Educational Institution';
-  document.getElementById('s-city').value     = s.city     || '';
-  document.getElementById('s-state').value    = s.state    || '';
-  document.getElementById('s-dponame').value  = s.dpoName  || '';
-  document.getElementById('s-dpoemail').value = s.dpoEmail || '';
-  document.getElementById('s-dpophone').value = s.dpoPhone || '';
-  document.getElementById('s-dpdpid').value   = s.dpdpId   || '';
-  document.getElementById('s-autoreport').value = s.autoreport || 'prompt';
-
-  // Sync sidebar org name
-  const sbOrg = document.getElementById('sb-org');
-  if (sbOrg && s.orgName) {
-    sbOrg.innerHTML = '<i data-lucide="landmark" class="ui-icon"></i> ' + escapeHtml(s.orgName);
-    refreshIcons(sbOrg);
-  }
-
-  // Show last-saved timestamp
-  if (s.updatedAt) {
-    const t = new Date(s.updatedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-    document.getElementById('updated-at').textContent = 'Last saved: ' + t + ' IST';
-  }
-}
-
-async function reloadSettings() {
-  await loadSettings();
-  const c = document.getElementById('save-confirm');
-  c.style.display = 'none';
-}
-
-// ── Save ──────────────────────────────────────────────
-async function saveSettings() {
-  const body = {
-    orgName:    document.getElementById('s-orgname').value.trim(),
-    orgType:    document.getElementById('s-orgtype').value,
-    city:       document.getElementById('s-city').value.trim(),
-    state:      document.getElementById('s-state').value.trim(),
-    dpoName:    document.getElementById('s-dponame').value.trim(),
-    dpoEmail:   document.getElementById('s-dpoemail').value.trim(),
-    dpoPhone:   document.getElementById('s-dpophone').value.trim(),
-    dpdpId:     document.getElementById('s-dpdpid').value.trim(),
-    autoreport: document.getElementById('s-autoreport').value,
-  };
-
-  if (!body.orgName || !body.city || !body.state || !body.dpoName || !body.dpoEmail) {
-    alert('Please fill all required fields (marked with *).');
-    return;
-  }
-
-  const btn = document.getElementById('save-btn');
-  const orig = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<span class="spin"></span> Saving…';
-
-  try {
-    const r = await fetch('/api/v1/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const resp = await r.json();
-    if (!r.ok || resp.status !== 'success') throw new Error(resp.error || 'Failed');
-
-    fillForm(resp.data);
-    const c = document.getElementById('save-confirm');
-    c.style.display = 'inline';
-    refreshIcons(c);
-    setTimeout(() => c.style.display = 'none', 3000);
-  } catch (err) {
-    alert('Could not save settings: ' + err.message);
-  } finally {
-    btn.disabled = false;
-    btn.innerHTML = orig;
-    refreshIcons(btn);
-  }
-}
-
-function notImplemented(name) {
-  alert(
-    name + ' — this page is reserved for a future release.\n\n' +
-    'The Settings page persists the fields used by the report generator. ' +
-    'Users and Integration configuration are out of scope for the current demo.'
-  );
-}
-
-function escapeHtml(s) {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-// ── Boot ─────────────────────────────────────────────
-loadSettings();
-</script>
+<script src="{{ url_for('static', filename='js/settings.js') }}"></script>
 </body>
 </html>

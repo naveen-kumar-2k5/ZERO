@@ -238,12 +238,16 @@ async function createIncident() {
   const desc   = document.getElementById('ni-desc').value.trim();
   const sev    = document.querySelector('input[name="ni-sev"]:checked')?.value || 'medium';
   const assign = document.getElementById('ni-assign').value;
-  const dcEl = document.getElementById('ni-data-categories');
-  const paEl = document.getElementById('ni-persons');
-  if (dcEl) dcEl.value = '';
-  if (paEl) paEl.value = '0';
+  const dcEl   = document.getElementById('ni-data-categories');
+  const paEl   = document.getElementById('ni-persons');
+
   if (!agent) { alert('Please select the affected agent.'); return; }
   if (!desc)  { alert('Please describe what you observed.'); return; }
+
+  const dataCategories = dcEl ? dcEl.value.trim() || 'To be determined' : 'To be determined';
+  const personsAffected = paEl
+    ? Math.max(0, parseInt(paEl.value || '0', 10) || 0)
+    : 0;
 
   const body = {
     threatType:      type,
@@ -252,8 +256,8 @@ async function createIncident() {
     description:     desc,
     severity:        sev,
     assignedTo:      assign,
-    dataCategories:  (document.getElementById('ni-data-categories').value || '').trim() || 'To be determined',
-    personsAffected: Math.max(0, parseInt(document.getElementById('ni-persons').value || '0', 10) || 0),
+    dataCategories:  dataCategories,
+    personsAffected: personsAffected,
   };
 
   try {

@@ -1,13 +1,14 @@
-"""Background Wazuh -> agents table sync thread."""
+"""Background Wazuh -> agents table sync thread, plus escalation loop."""
 import os
 import threading
 import time
 
-from .config import AGENT_SYNC_INTERVAL_SEC
+from .config import AGENT_SYNC_INTERVAL_SEC, PUBLIC_URL
 from .db import get_conn
 from .wazuh import wazuh_get
 
 
+# ── Wazuh → agents sync ──────────────────────────────────────────────────
 def _sync_agents_once() -> None:
     """Upsert name/os/ip from Wazuh. Never touches secret_env_var, port or protected on existing rows."""
     try:
@@ -62,4 +63,23 @@ def _agent_sync_loop() -> None:
 def start_agent_sync_thread() -> None:
     threading.Thread(
         target=_agent_sync_loop, daemon=True, name="agents-sync"
+    ).start()
+
+
+# ── Escalation loop (separate daemon thread) ────────────────────────────
+def _escalation_loop() -> None:
+    """Every 5 minutes, escalate unacknowledged high-severity cases."""
+    from .notifier import escalate_unacked_cases    # local import: notifier may import back
+    time.sleep(30)
+    while True:
+        try:
+            escalate_unacked_cases(base_url=PUBLIC_URL)
+        except Exception as e:
+            print(f"[escalation] error: {e}")
+        time.sleep(300)
+
+
+def start_escalation_thread() -> None:
+    threading.Thread(
+        target=_escalation_loop, daemon=True, name="escalation"
     ).start()
