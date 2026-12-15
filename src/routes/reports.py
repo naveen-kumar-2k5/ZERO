@@ -1,6 +1,6 @@
 """Incident report generation and persistence."""
 from datetime import datetime, timezone, timedelta
-
+import base64
 import psycopg2.extras
 from flask import Blueprint, jsonify, request,session
 
@@ -137,18 +137,33 @@ def _build_report_payload(case_id, cur):
     } for r in cur.fetchall()]
 
     cur.execute(
-        "SELECT id, filename, kind, notes, uploaded_by, created_at "
+        "SELECT id, filename, kind, notes, uploaded_by, created_at, "
+        "       content_type, file_size, file_blob "
         "FROM case_evidence WHERE case_id = %s ORDER BY created_at",
         (case_id,),
     )
-    evidence = [{
-        "id":         r["id"],
-        "filename":   r["filename"],
-        "kind":       r["kind"],
-        "notes":      r["notes"],
-        "uploadedBy": r["uploaded_by"],
-        "createdAt":  r["created_at"].isoformat(),
-    } for r in cur.fetchall()]
+    evidence = []
+    for r in cur.fetchall():
+        entry = {
+            "id":          r["id"],
+            "filename":    r["filename"],
+            "kind":        r["kind"],
+            "notes":       r["notes"],
+            "uploadedBy":  r["uploaded_by"],
+            "createdAt":   r["created_at"].isoformat(),
+            "contentType": r["content_type"],
+            "fileSize":    r["file_size"],
+            "hasFile":     bool(r["file_blob"]),
+        }
+        # Embed image bytes as base64 only for small images, so the
+        # snapshot doesn't explode for PCAPs and multi-megabyte logs.
+        # 2 MB is the cutoff: bigger than that bloats the PDF and the
+        # reports.snapshot column.
+        ct = (r["content_type"] or "").lower()
+        if (ct.startswith("image/") and r["file_blob"] and
+                r["file_size"] and r["file_size"] <= 2 * 1024 * 1024):
+            entry["thumbnailB64"] = base64.b64encode(bytes(r["file_blob"])).decode("ascii")
+        evidence.append(entry)
 
     case     = row_to_case(row)
     pbdef    = {"key": row["playbook_key"], "name": pb["name"], "steps": pb["steps"]}
@@ -171,7 +186,6 @@ def _build_report_payload(case_id, cur):
         "certEmail":    cert_email,
         "generatedAt":  datetime.now(timezone.utc).isoformat(),
     }, None
-
 
 @bp.route("/api/v1/reports", methods=["GET"])
 @login_required

@@ -162,21 +162,49 @@ function renderPreview() {
       </div>`;
     }).join('');
 
-  // Evidence list
-    const evHtml = PREVIEW.evidence.length
+  const evHtml = PREVIEW.evidence.length
     ? PREVIEW.evidence.map(e => {
-        const notes = e.notes
+        const size = e.fileSize
+          ? (e.fileSize < 1024 * 1024
+              ? `${Math.round(e.fileSize / 1024)} KB`
+              : `${(e.fileSize / (1024 * 1024)).toFixed(1)} MB`)
+          : null;
+
+        // Inline preview for small images
+        const imgPreview = e.thumbnailB64
+          ? `<div style="margin-top:6px">
+               <img src="data:${escapeHtml(e.contentType)};base64,${e.thumbnailB64}"
+                    alt="${escapeHtml(e.filename)}"
+                    style="max-width:100%;max-height:240px;border:1px solid var(--border);
+                           border-radius:4px">
+             </div>`
+          : '';
+
+        // Download link for anything with bytes
+        const download = e.hasFile
+          ? `<a href="/api/v1/incidents/${PREVIEW.case.id}/evidence/${e.id}/download"
+                target="_blank"
+                style="font-size:11.5px;color:var(--accent);margin-left:8px">
+               [download]
+             </a>`
+          : '';
+
+        const noteHtml = e.notes
           ? `<div style="font-family:var(--font-code);font-size:11.5px;
                          color:var(--text-3);white-space:pre-wrap;
-                         max-height:160px;overflow-y:auto;
+                         max-height:120px;overflow-y:auto;
                          margin-top:4px">${escapeHtml(e.notes)}</div>`
           : '';
+
         return `<div class="rpt-action" style="flex-direction:column;align-items:flex-start">
-          <div style="display:flex;gap:6px;align-items:center">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <span class="rpt-action-time">${escapeHtml((e.kind || '').slice(0, 12))}</span>
             <strong>${escapeHtml(e.filename)}</strong>
+            ${size ? `<span style="font-size:11px;color:var(--text-3)">${size}</span>` : ''}
+            ${download}
           </div>
-          ${notes}
+          ${imgPreview}
+          ${noteHtml}
         </div>`;
       }).join('')
     : '<div style="font-size:13px;color:var(--text-3)">No evidence attached.</div>';

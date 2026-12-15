@@ -133,7 +133,7 @@ def build_pdf_report(payload: dict) -> bytes:
     else:
         story.append(Paragraph("(no response actions recorded)", styles["ZrBody"]))
 
-    # Evidence
+        # Evidence
     story.append(Paragraph("Evidence Attached", styles["ZrH1"]))
     evidence = payload.get("evidence", [])
     if evidence:
@@ -145,26 +145,36 @@ def build_pdf_report(payload: dict) -> bytes:
             story.append(Paragraph(
                 f"<b>{_esc(e.get('filename'))}</b> — {_esc(e.get('kind'))}{size}",
                 styles["ZrBody"]))
+
+            # Inline the thumbnail for images that fit within the cap
+            thumb_b64 = e.get("thumbnailB64")
+            if thumb_b64:
+                try:
+                    import base64, io as _io
+                    from reportlab.platypus import Image
+                    img_bytes = base64.b64decode(thumb_b64)
+                    img = Image(_io.BytesIO(img_bytes))
+                    # Scale to fit the page: max 160mm wide, 100mm tall,
+                    # preserving aspect ratio.
+                    max_w, max_h = 160*mm, 100*mm
+                    iw, ih = img.imageWidth, img.imageHeight
+                    scale = min(max_w / iw, max_h / ih, 1.0)
+                    img.drawWidth  = iw * scale
+                    img.drawHeight = ih * scale
+                    img.hAlign = "LEFT"
+                    story.append(Spacer(1, 2*mm))
+                    story.append(img)
+                    story.append(Spacer(1, 2*mm))
+                except Exception as e2:
+                    story.append(Paragraph(
+                        f"<i>(could not embed image: {_esc(str(e2))})</i>",
+                        styles["ZrMono"]))
+
             if note:
                 story.append(Paragraph(_esc(note[:600]), styles["ZrMono"]))
+            story.append(Spacer(1, 3*mm))
     else:
         story.append(Paragraph("(no evidence attached)", styles["ZrBody"]))
-
-    # CERT-In email (page break)
-    from reportlab.platypus import PageBreak
-    story.append(PageBreak())
-    story.append(Paragraph("CERT-In Notification (6-Hour Legal Requirement)",
-                           styles["ZrH1"]))
-    story.append(Paragraph(
-        "This notification must be sent to CERT-In within 6 hours of the "
-        "incident being discovered — DPDP Act 2023, Section 8(6).",
-        styles["ZrBody"]))
-    story.append(Spacer(1, 4*mm))
-    for line in (payload.get("certEmail") or "").splitlines():
-        story.append(Paragraph(_esc(line) if line else "&nbsp;", styles["ZrMono"]))
-
-    doc.build(story)
-    return buf.getvalue()
 
 
 # ── Named notices ────────────────────────────────────────────────────────

@@ -306,10 +306,7 @@ function render() {
         <div id="case-vuln-card">
           <div style="font-size:13px;color:var(--text-3)">Loading…</div>
         </div>
-        <div class="divider"></div>
-        <button class="btn btn-secondary btn-sm" style="width:100%" onclick="approvePatch()">
-          <i data-lucide="wrench" class="ui-icon"></i> Approve patch (admin only)
-        </button>
+    
       </div>
 
       <!-- Read-only display -->
@@ -324,13 +321,8 @@ function render() {
 
       <!-- Edit form (hidden until Edit clicked) -->
       <div id="case-details-edit" style="display:none">
+        
         <div class="form-group" style="margin-bottom:10px">
-          <label class="form-label" style="font-size:11.5px">Target user</label>
-          <input class="form-input" id="edit-target-user"
-                 placeholder="e.g. administrator"
-                 value="${escapeHtml(c.targetUser || '')}">
-        </div>
-              <div class="form-group" style="margin-bottom:10px">
           <label class="form-label" style="font-size:11.5px">Case variables (JSON)</label>
           <textarea class="form-input" id="edit-case-vars" rows="3"
                     style="font-family:var(--font-code);font-size:12px"
